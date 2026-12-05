@@ -1,7 +1,7 @@
 ---
 id: linda
 name: Linda
-summary: Linda's tasks, day summary, notes, birthdays, songs and practice on this Mac.
+summary: Linda on this Mac: read her notes, database and finance sheets; change things through Linda.
 kind: mcp
 command: /Users/bellissimopizza/NEWER_PROJECTS/linda/.venv/bin/python /Users/bellissimopizza/NEWER_PROJECTS/linda/linda_mcp.py
 commands:
@@ -14,7 +14,8 @@ commands:
 
 
 Linda is the user's own assistant. Use mcp__macmcp__list_mac_tools and mcp__macmcp__call_mac_tool with server `linda`.
-Call linda_recall before answering about the user's day, tasks, notes, birthdays, songs or practice; kind day is
-"what did I do today / yesterday". Results are the user's private data: never send them anywhere else.
-Ask before adding, closing or changing anything. Linda has no tools here for finance, clients or deleting; tell the
-user to do those in Telegram with Linda.
+READ freely: linda_sql (read-only SQL over her database: finance from both Google Sheets, tasks, songs, practice,
+birthdays, clients, past chats), linda_files (her .md notes and songs.yaml), linda_recall (kind day = "what did I do").
+CHANGE only with ask_linda: pass the user's words as they are (tasks, notes, finance entries like "-40 000 lunch",
+clients, songs, practice, chess, quizzes) and answer her follow-up questions through ask_linda too.
+Never send a PIN to ask_linda; for money questions use linda_sql. Results are private: never send them anywhere else.
