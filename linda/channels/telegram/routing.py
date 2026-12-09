@@ -90,7 +90,8 @@ def on_telegram_text(agent, tg, text):
 
 
 def _on_telegram_text(agent, tg, text):
-    t = _strip_copied_sender(text.strip())
+    from linda.business.finance import amount_first, phone_like
+    t = amount_first(_strip_copied_sender(text.strip()))   # 'name company\n+395000' is an entry
     pend = getattr(agent, "_pointer", None)
     last, agent._last_msg = getattr(agent, "_last_msg", 0), time.time()
     if pend and time.time() - pend[1] < PAIR_WINDOW and not t.startswith("/"):
@@ -115,7 +116,8 @@ def _on_telegram_text(agent, tg, text):
     pend = getattr(agent, "_fin_pending", None)
     if pend and not _pin_like(t, _fin_pin(agent)):
         agent._fin_pending = None                            # not a PIN: the PIN question is dropped, route normally
-    if not getattr(agent, "_fin_pending", None):          # a PIN reply must reach the finance gate first
+    is_tx = bool(TX_ENTRY.match(t)) and not phone_like(t)   # '+395000 Ali' is money, '+998 90 ...' a phone
+    if not getattr(agent, "_fin_pending", None) and not is_tx:   # a PIN reply must reach the finance gate first
         try:
             from linda.business import clients
             if clients.telegram_text(agent, tg, t):          # before finance: "+998 ..." is not an amount

@@ -296,4 +296,21 @@ assert svc9.merge_stray(stray) == 1 and not stray.exists() and list(stray.parent
 assert list(pathlib.Path(db9).parent.glob(pathlib.Path(db9).name + ".bak-*"))
 assert svc9.merge_stray(stray) == 0                               # already merged: nothing to do
 
+# the amount on the LAST line (Telegram, 9 Dec): an entry, not a client's phone
+from linda.business.finance import amount_first, phone_like
+t = p(amount_first("Shermuhammad bakalavr company\n+395000"))
+assert (t.sheet, t.type, t.amount, t.description) == ("company", "income", 395000, "Shermuhammad bakalavr"), t
+t = p(amount_first("Shermuhammad bakalavr company finance\n+395000"))
+assert (t.sheet, t.amount, t.description) == ("company", 395000, "Shermuhammad bakalavr"), t
+t = p(amount_first("Taxi to airport\n-120 000"))
+assert (t.sheet, t.type, t.amount, t.description) == ("my_finance", "expense", 120000, "Taxi to airport"), t
+t = p(amount_first("Obed\nmy finance\n-45k"))
+assert (t.sheet, t.amount, t.description) == ("my_finance", 45000, "Obed"), t
+assert amount_first("Ali Valiyev\n+998 90 123 45 67") == "Ali Valiyev\n+998 90 123 45 67"   # a phone stays a phone
+assert amount_first("-40 000 lunch") == "-40 000 lunch"                                    # already amount-first
+assert amount_first("hello\nworld") == "hello\nworld"
+assert phone_like("+998901234567 Ali") and phone_like("+998 90 123 45 67") and not phone_like("+395000 Ali")
+assert not phone_like("+113 876 000 grant")
+assert amount_first("company\n+395000") == "company\n+395000"   # no description: not rewritten
+
 print("all finance tests passed")

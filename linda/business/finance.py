@@ -148,7 +148,37 @@ _MY_MARK = re.compile(
 # the sheet named alone on the last line or after a dash: "-1 300 000 Perevod\ncompany", "... - company"
 _TAIL_SHEET = re.compile(
     r"(?:\n|\s[-\u2013\u2014])\s*(?:the\s+)?(?:(?P<co>company|kompaniya|компания|biz|business)"
-    r"|(?P<my>my[\s_-]?finance|personal|shaxsiy|личное))(?:\s+(?:sheet|table|list|tab))?\s*$", re.I)
+    r"|(?P<my>my[\s_-]?finance|personal|shaxsiy|личное))(?:\s+(?:finance|moliya|sheet|table|list|tab))?\s*$", re.I)
+# the amount alone on the LAST line: "Shermuhammad bakalavr company\n+395000" (see amount_first)
+_AMOUNT_ONLY = re.compile(
+    r"^\s*[+\-\u2212\u2013\u2014]\s*" rf"(?:{_GROUP}(?!\d)|\d+(?:[.,]\d+)?)"
+    r"\s*(?:mlrd|mln|ming|млн|тыс|k|m)?\s*(?:uzs|sum|so'?m|сум|сўм)?\s*$", re.I)
+_SHEET_AT_END = re.compile(
+    r"\s(?:the\s+)?(?:company|kompaniya|компания|biz|business|my[\s_-]?finance|personal|shaxsiy|личное)"
+    r"(?:\s+(?:finance|moliya|sheet|table|list|tab))?\s*$", re.I)
+_LEAD_NUM = re.compile(r"^\s*(?:[a-zа-я]{1,10}\s*[:,]\s*)?[+\-\u2212\u2013\u2014]?\s*([\d\s\-()]+)", re.I)
+
+
+def phone_like(text: str) -> bool:
+    """The leading number is an Uzbek phone (+998 90 123 45 67), not an amount."""
+    m = _LEAD_NUM.match(text)
+    digits = re.sub(r"\D", "", m.group(1)) if m else ""
+    return digits.startswith("998") and len(digits) >= 12
+
+
+def amount_first(text: str) -> str:
+    """'Shermuhammad bakalavr company\n+395000' -> '+395000 Shermuhammad bakalavr\ncompany', so it parses as an
+    entry like '-40 000 lunch'. Anything else (and a phone on the last line) comes back unchanged."""
+    lines = [x.strip() for x in text.strip().splitlines() if x.strip()]
+    if len(lines) < 2 or not _AMOUNT_ONLY.match(lines[-1]) or phone_like(lines[-1]):
+        return text
+    desc = " ".join(lines[:-1])
+    m = _SHEET_AT_END.search(" " + desc)          # the sheet word ends the description: give it its own line
+    if m and not desc[:m.start()].strip():        # only "company" and an amount: no description, leave it alone
+        return text
+    if m:
+        return f"{lines[-1]} {desc[:m.start()].strip()}\n{desc[m.start():].strip()}"
+    return f"{lines[-1]} {desc}"
 _MULT = {"k": 10**3, "ming": 10**3, "тыс": 10**3, "m": 10**6, "mln": 10**6, "млн": 10**6, "mlrd": 10**9}
 _REL = re.compile(r"(?<!\w)(yesterday|вчера|kecha|today|сегодня|bugun)(?!\w)", re.I)
 _REL_DAYS = {"yesterday": -1, "вчера": -1, "kecha": -1, "today": 0, "сегодня": 0, "bugun": 0}
