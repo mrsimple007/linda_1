@@ -200,6 +200,19 @@ class LindaTools:
         cut = len(text) > MAX_FILE
         return _mask(text[:MAX_FILE]) + ("\n[... cut: file is longer]" if cut else ""), False
 
+    def search(self, args):
+        """search_notes for MCP: the matching excerpts with their file names, in well under a second. The client's
+        model writes the answer (Linda's do_search_notes would first run a local model on them, 20-30 s)."""
+        docs = self.agent.docs
+        q = str(args.get("query") or "").strip()
+        if not docs or not q:
+            return "error: give a query." if not q else "No notes are indexed.", not q
+        folder = args.get("source") if args.get("source") in getattr(docs, "folders", {}) else None
+        hits = docs.search(q, self.agent.cfg["docs"]["top_k"], folder)
+        if not hits:
+            return "Nothing in the notes matches that.", False
+        return "\n\n".join(f"[{os.path.basename(str(h.path))}]\n{_mask(h.text)}" for h in hits), False
+
     # ---------- ask Linda (write path) ----------
     def ask(self, message):
         from linda.channels.telegram import routing
@@ -270,6 +283,8 @@ class LindaTools:
             try:
                 if name == ASK_TOOL:
                     return self.ask(args.get("message"))
+                if name == "search_notes":        # excerpts only: Linda's own answer step runs a local model (20-30 s)
+                    return self.search(args)
                 if name == RECALL_TOOL:
                     if args.get("kind") not in RECALL_KINDS:
                         return f"error: kind must be one of {', '.join(RECALL_KINDS)}.", True
