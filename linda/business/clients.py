@@ -108,6 +108,20 @@ def _bool(v, default=True):
     return str(v).strip().lower() not in ("false", "0", "no", "yo'q", "нет", "undone", "not done")
 
 
+HIDDEN = "•••• (in the clients sheet)"
+_PW_WORD = re.compile(r"(?i)\b(pass(?:word)?|parol|пароль|pwd)\b(\s*[:=\-–]?\s*)(\S+)")
+_AFTER_MAIL = re.compile(r"([\w.+-]+@[\w-]+(?:\.[\w-]+)+)(\s*/\s*|\s+)(\S+)")
+
+
+def hide_passwords(text, known=()):
+    """Card text for Telegram: saved passwords, 'parol: x' and the word after an e-mail ('a@b.com / x') become ••••."""
+    for pw in sorted((k for k in known if k), key=len, reverse=True):
+        text = text.replace(pw, "••••")
+    text = _PW_WORD.sub(lambda m: f"{m.group(1)}{m.group(2)}••••", text)
+    keep = lambda w: w.startswith("••••") or EMAIL.match(w) or PHONE.match(w) or DOB.match(w) or w.startswith("+")
+    return _AFTER_MAIL.sub(lambda m: m.group(0) if keep(m.group(3)) else f"{m.group(1)}{m.group(2)}••••", text)
+
+
 class ClientsService:
     def __init__(self, db_path, sheet_id="", tab="Sheet1", header_rows=2, credentials_file="", llm=None):
         self.db_path, self.sid, self.tab, self.hdr = str(db_path), sheet_id, tab, header_rows
@@ -401,13 +415,13 @@ class ClientsService:
             con.close()
         info = [f"{k}: {c[k]}" for k in ("phone", "email", "dob", "address", "certificate", "course", "city") if c[k]]
         if not info and c["info_raw"]:
-            info = c["info_raw"].splitlines()
+            info = [hide_passwords(x, [a["password"] for a in accs]) for x in c["info_raw"].splitlines()]
         steps = [("✅ " if st.get(n, {}).get("done") else "⬜ ") + f"{n}. {s}"
                  + (f" ({st[n]['done_date']})" if st.get(n, {}).get("done_date") else "") for n, s in self.steps.items()]
         extra = [f"{k.replace('_', ' ')}: {c[k]}" for k in ("visa_applied", "visa_answer", "payment", "comment") if c[k]]
         done = sum(1 for n in self.steps if st.get(n, {}).get("done"))
         return {"name": c["name"], "info": info, "accounts": [f"{a['service']}: {a['login']}"
-                + (f" / {a['password']}" if a["password"] else "") for a in accs],
+                + (f" / {HIDDEN}" if a["password"] else "") for a in accs],    # never in Telegram or an LLM prompt
                 "steps": steps, "extra": extra, "done": done, "total": len(self.steps)}
 
     def listing(self, step=None, done=False):
