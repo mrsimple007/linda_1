@@ -305,12 +305,13 @@ class ClientsService:
         if not out["name"]:
             out["name"] = self._name_from(text, pm.group(0) if pm else out["email"])
         steps = {int(n) for n in (obj.get("steps_done") or []) if str(n).isdigit() and int(n) in self.steps}
+        named = {n for n in _steps_in(text) if n in self.steps}
+        if DONE.search(text) and not UNDONE.search(text) and named:
+            steps = named                                     # 'Expatrio done' in the text itself: exactly these
         for a in accounts:
             for rx, implied in IMPLIED_STEPS:
                 if re.search(rx, a["service"], re.I):
                     steps |= {n for n in implied if n in self.steps}
-        if DONE.search(text) and not UNDONE.search(text):     # 'Expatrio account done' in the text itself
-            steps |= {n for n in _steps_in(text) if n in self.steps}
         out["steps_done"] = sorted(steps)
         return out
 
@@ -776,7 +777,7 @@ def _send_card(agent, c, title_icon="👤", intro=""):
 
 
 def _note(res):
-    return "" if isinstance(res, int) else f" ({res})"
+    return "" if res is None or isinstance(res, int) else f" ({res})"
 
 
 def client_add(agent, a, text):
@@ -940,13 +941,16 @@ EXPATRIO = r"(?:expa\w{2,3}io|ekspatrio|експатрио)"          # expatrio
 DONE = re.compile(r"\b(done|completed?|finished|did|ready|bajarildi|bajardik|bajardim|qildik|qildim|qilindi|tugadi|"
                   r"tugatdik|o'?tdi|o'?tkazdik|ochdik|ochildi|tayyor|yubordik|topshirdik|готово?|сделали?|завершил\w*|"
                   r"прошл\w*|открыли)\b", re.I)
-UNDONE = re.compile(r"\b(not|undo|bekor|emas|qilinmadi|не)\b", re.I)
+UNDONE = re.compile(r"\b(not|undo|undone|un-?tick|uncheck|bekor|emas|qilinmadi|qaytar\w*|не|отмени\w*)\b", re.I)
+STEP_NO = re.compile(r"\b(\d{1,2})\s*-?\s*(?:step|steps|qadam\w*|bosqich\w*|шаг\w*)\b"
+                     r"|\b(?:step|steps|qadam|bosqich|шаг)\s*((?:\d{1,2}\s*(?:,|and|va|и)?\s*)+)", re.I)
 SAVING = re.compile(r"\b(add|save|saqla|set|change|o'zgartir)\b|^\s*\S+\s*:\s*\S", re.I)
 # step words -> step number (default step names; 'TLS' or 'Expatrio' alone is ambiguous and goes to the AI)
 STEP_WORDS = [(1, r"konsult|consult|konsalt|консульт"), (3, r"proton"),
               (4, r"tls\s*(akk|acc|akaunt|hisob|kabinet)"), (5, r"termin|appointment|tls\s*(sana|vaqt|date)"),
-              (6, r"til markaz|language (cent|school)|kurs to'?lov"), (7, EXPATRIO + r"\s*(hisob|acc|akk|ochish|ochdik|ochildi)"),
-              (8, EXPATRIO + r"\s*(hujjat|doc)"), (9, r"\bcv\b|motivat|rezyume|resume|мотивац"),
+              (6, r"til\s*(markaz|kurs)|language (cent|school|course)|kurs\w*\s*to'?lov"),
+              (7, EXPATRIO + r"(?!\w|\s*(?:hujjat|xujjat|doc))"),         # 'expatrio done' / 'expatrio hisob ochildi'
+              (8, EXPATRIO + r"\s*(hujjat|xujjat|doc)"), (9, r"\bcv\b|motivat|rezyume|resume|мотивац"),
               (10, r"tarjima|translat|перевод"), (11, r"videx"), (12, r"viza kutil|visa (wait|pending)|viza topshir")]
 
 
@@ -984,11 +988,41 @@ def _steps_in(text):
     return sorted({n for n, rx in STEP_WORDS if re.search(rx, text, re.I)})
 
 
+def _step_numbers(text):
+    out = set()
+    for m in STEP_NO.finditer(text):
+        out |= {int(x) for x in re.findall(r"\d{1,2}", m.group(1) or m.group(2))}
+    return sorted(out)
+
+
+def _unmark_steps(agent, tg, t):
+    """'Khalimjon client, 8 step undone', 'undo step 8 for Jasur', 'Jasur expatrio hujjat bekor' -> not done."""
+    if not UNDONE.search(t) or UNDO_CLIENT.match(t) or QUESTION.search(t):
+        return False
+    steps = _step_numbers(t) or _steps_in(t)
+    if not steps:
+        return False
+    svc = service(agent)
+    hits = svc.named_in(t)
+    if len(hits) != 1:
+        return False                      # no client or several: the AI asks
+    try:
+        res = svc.set_steps(hits[0]["id"], steps, False)
+    except FinanceError as e:
+        tg.send_styled("Clients", icon="👥", intro=str(e))
+        return True
+    c = svc.card(hits[0]["id"])
+    names = ", ".join(f"{n}. {svc.steps.get(n, '')}" for n in steps)
+    print(f"[route] client steps undone -> {steps}")
+    _send_card(agent, c, "↩️", intro=f"Marked NOT done for {c['name']}: {names}{_note(res)}. Wrong? Say 'undo client'.")
+    return True
+
+
 def _mark_steps(agent, tg, t):
     """'For Jasur we already completed the konsultatsiya, proton mail' -> steps 1 and 3 done, no AI needed."""
     if not DONE.search(t) or UNDONE.search(t):
         return False
-    steps = _steps_in(t)
+    steps = sorted(set(_steps_in(t)) | set(_step_numbers(t)))
     if not steps:
         return False
     svc = service(agent)
@@ -1051,7 +1085,8 @@ def telegram_text(agent, tg, text):
     if len(t) < 300:
         agent.in_telegram = True
         try:
-            return _finish_client(agent, tg, t) or _mark_steps(agent, tg, t) or _answer_question(agent, tg, t)
+            return (_unmark_steps(agent, tg, t) or _finish_client(agent, tg, t) or _mark_steps(agent, tg, t)
+                    or _answer_question(agent, tg, t))
         finally:
             agent.in_telegram = False
     return False
