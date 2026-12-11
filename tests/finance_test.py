@@ -1,7 +1,8 @@
 """Finance tests with a fake Google Sheets API (no network, no credentials).  python tests/test_finance.py"""
 import datetime as dt, os, pathlib, re, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from linda.business.finance import BlockSheet, FinanceError, FinanceService, FlatSheet, ParseError, parse_message, to_serial
+from linda.business.finance import (BlockSheet, FinanceError, FinanceService, FlatSheet, MATCH_SYSTEM, ParseError,
+                                    parse_message, to_serial)
 from linda.business.finance_chat import FinanceChat
 
 TODAY = dt.date(2026, 11, 17)
@@ -171,6 +172,8 @@ for i, (d_, a_, t_, dd) in enumerate(seed, start=2):
     for col, v in zip("ABCD", [to_serial(dd), t_, a_, d_]): m_api.cells[(col, i)] = v
 calls = []
 def fake_llm(system, user):
+    if system != MATCH_SYSTEM:
+        return '{"sheet": null, "description": null}'                # the sheet/description step: no opinion
     calls.append(user)
     return '{"merge": 2, "name": null}' if "lunch" in user.lower() else '{"merge": 99, "name": "made up"}'
 svc3 = FinanceService(cfg, db_path=tempfile.mktemp(suffix=".db"), chooser=fake_llm,
@@ -312,5 +315,48 @@ assert amount_first("hello\nworld") == "hello\nworld"
 assert phone_like("+998901234567 Ali") and phone_like("+998 90 123 45 67") and not phone_like("+395000 Ali")
 assert not phone_like("+113 876 000 grant")
 assert amount_first("company\n+395000") == "company\n+395000"   # no description: not rewritten
+
+# ================= the LLM reads what the code's keywords miss (Telegram, 11 Dec) =================
+from linda.business.finance import Tx, UNDERSTAND_SYSTEM, clean_description
+from linda.business.finance_chat import REPLY_SYSTEM
+seen = []
+def smart_llm(system, user):
+    seen.append(system)
+    if system == UNDERSTAND_SYSTEM:
+        if "company finance" in user:
+            return '{"sheet": "company", "description": "Dilnoz xolamga"}'
+        return 'not json at all'                                     # broken answer: the code's reading stays
+    if system == REPLY_SYSTEM:
+        if "company" in user.split("REPLY:")[1]:
+            return '{"action": "move", "sheet": "company", "description": null}'
+        if "weather" in user:
+            return '{"action": "other", "sheet": null, "description": null}'
+        return '{"action": "cancel"}'
+    return '{"merge": 1, "name": null}'                              # the row matcher: "looks like row 1"
+co_api, my_api = FakeAPI(), FakeAPI()
+for col, v in zip("ABCD", ["Date", "Type", "Sum", "For what?"]): my_api.cells[(col, 1)] = v
+for col, v in zip("ABCD", [to_serial(dt.date.today()), "Expense", 300000, "For my mother"]): my_api.cells[(col, 2)] = v
+svc_ai = FinanceService(cfg, db_path=tempfile.mktemp(suffix=".db"), chooser=smart_llm,
+                        adapters={"my_finance": FlatSheet(my_api, flat_cfg), "company": BlockSheet(co_api, co_cfg)})
+t = svc_ai.parse("-1 200 000\nDilnoz xolamga company finance")
+assert (t.sheet, t.amount, t.type, t.description) == ("company", 1200000, "expense", "Dilnoz xolamga"), t
+t = svc_ai.parse("-40 000 lunch")                                   # broken LLM answer: the code's own reading
+assert (t.sheet, t.description) == ("my_finance", "Lunch"), t
+n = len(seen); svc_ai.parse("c: -1 000 x"); assert len(seen) == n  # the sheet was named: no LLM call
+assert clean_description("Paid 5 000 000", "-5 000 paid") is None   # a number the user never typed
+assert clean_description("  ok. ", "x") == "Ok" and clean_description("", "x") is None
+
+chat_ai = FinanceChat(svc_ai)                                      # the old way: the question, then a free answer
+chat_ai.merge_q = (Tx("my_finance", "expense", 1200000, "Dilnoz xolamga company finance", dt.date.today(),
+                      raw="-1 200 000\nDilnoz xolamga company finance", ask="For my mother", prev_amount=300000),
+                   chat_ai.clock() + 90)
+assert chat_ai.answer("what is the weather") is None and chat_ai.awaiting()   # not an answer: question stays
+r = chat_ai.answer("no it is for company finance")
+assert "Moved to company" in r and "1 200 000" in r and "Reply yes" in r, r
+assert chat_ai.pending and not chat_ai.merge_q and my_api.cells[("C", 2)] == 300000
+r = chat_ai.handle("yes")
+assert r.startswith("✅ company") and my_api.cells[("C", 2)] == 300000, r
+chat_ai.merge_q = (Tx("my_finance", "expense", 5000, "Taxi", dt.date.today(), raw="-5000 taxi", ask="X"), chat_ai.clock() + 90)
+assert chat_ai.answer("forget it") == "Cancelled, nothing was written." and not chat_ai.awaiting()
 
 print("all finance tests passed")

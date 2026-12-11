@@ -118,6 +118,7 @@ class Tx:
     merged: bool = False                 # True = amount was added to an existing row
     prev_amount: Optional[int] = None    # that row's amount before the addition
     ask: Optional[str] = None            # set = NOT written: it looks like this existing row, ask "add or new?"
+    sheet_named: bool = False            # the message itself named the sheet ("c:", "company sheet", ...)
 
 
 # --------------------------------------------------------------------------- parsing
@@ -263,7 +264,47 @@ def parse_message(text: str, default_sheet: str = "my_finance", today: Optional[
         description=rest[0].upper() + rest[1:],
         date=when,
         raw=text,
+        sheet_named=bool(pm or mine or comp),
     )
+
+
+UNDERSTAND_SYSTEM = (
+    "You read ONE money entry the user sent to their assistant (English, Russian, Uzbek, often mixed, any word order). "
+    "The amount, sign and date are already read by code: never change them. Decide two things.\n"
+    "sheet: \"company\" (the user's business: client payments and orders, staff, ads, servers, bots, business "
+    "transfers) or \"my_finance\" (personal and family: food, relatives, gifts, home, transport). If the message names "
+    "a sheet in ANY words or position (company, company finance, kompaniya, biznes, firma uchun, my finance, shaxsiy, "
+    "personal, ...), follow it even if the rest looks personal. If it names none, use \"company\" only when the entry "
+    "is clearly business, otherwise \"my_finance\".\n"
+    "description: the user's own words for what it was, WITHOUT the words that name the sheet; do not translate, "
+    "shorten or add anything else.\n"
+    'Return ONLY JSON like {"sheet": "company", "description": "Dilnoz xolamga"}.'
+)
+
+
+def clean_description(desc, raw: str) -> Optional[str]:
+    """An LLM-proposed description, or None if it is unusable (empty, too long, or has numbers the user never typed)."""
+    if not isinstance(desc, str):
+        return None
+    desc = re.sub(r"\s+", " ", desc).strip(" \t-–—:,.;\"'")
+    if not desc or len(desc) > 120:
+        return None
+    raw_digits = re.sub(r"\D", "", raw)
+    nums = (re.sub(r"\D", "", n) for n in re.findall(r"\d(?:[\d \u00a0\u202f.,]*\d)?", desc))
+    if any(n not in raw_digits for n in nums):
+        return None
+    return desc[0].upper() + desc[1:]
+
+
+def llm_json(chooser, system: str, user: str) -> Optional[dict]:
+    try:
+        raw = chooser(system, user) or ""
+        m = re.search(r"\{.*\}", raw, re.S)
+        obj = json.loads(m.group(0)) if m else None
+    except Exception as e:
+        print("[finance] llm:", repr(e)[:120])
+        return None
+    return obj if isinstance(obj, dict) else None
 
 
 # --------------------------------------------------------------------------- Google Sheets
@@ -768,7 +809,27 @@ class FinanceService:
 
     # -- public API (Telegram and tools.py both use these)
     def parse(self, text: str) -> Tx:
-        return parse_message(text, default_sheet=self.cfg.get("default_sheet", "my_finance"))
+        tx = parse_message(text, default_sheet=self.cfg.get("default_sheet", "my_finance"))
+        if self.chooser and not tx.sheet_named:   # no sheet word the code knows: the LLM reads the message
+            self.understand(tx)
+        return tx
+
+    def sheets(self) -> list:
+        return list((self.cfg.get("sheets") or {}).keys()) or ["my_finance", "company"]
+
+    def understand(self, tx: Tx) -> Tx:
+        """The LLM picks the sheet and strips sheet words from the description. Amount, sign and date stay as the
+        code read them; an unusable answer (or the LLM being down) leaves tx as it was."""
+        obj = llm_json(self.chooser, UNDERSTAND_SYSTEM,
+                       f'MESSAGE: "{tx.raw}"\nREAD BY CODE: {tx.type} {tx.amount} UZS, description "{tx.description}"')
+        if not obj:
+            return tx
+        if obj.get("sheet") in self.sheets():
+            tx.sheet = obj["sheet"]
+        desc = clean_description(obj.get("description"), tx.raw)
+        if desc:
+            tx.description = desc
+        return tx
 
     def needs_confirmation(self, tx: Tx) -> bool:
         return tx.sheet in self.cfg.get("confirm_sheets", ["company"])

@@ -110,6 +110,11 @@ def _on_telegram_text(agent, tg, text):
         if reply is not None:
             print(f"[route] finance_chat answer: {t[:20]!r}")
             return tg.send_styled("Finance", icon="💰", intro=reply)
+    if fc and fc.awaiting() and not fc.matches(t):      # "no it is for company finance": the LLM reads the answer
+        reply = fc.answer(t)
+        if reply is not None:
+            print(f"[route] finance_chat answer (llm): {t[:40]!r}")
+            return tg.send_styled("Finance", icon="💰", intro=reply)
     if fin_refine(agent, tg, t):                         # "November" right after a finance question
         print(f"[route] finance follow-up: {t[:40]!r}")
         return

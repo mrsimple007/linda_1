@@ -10,7 +10,8 @@ import re
 import time
 from typing import Optional
 
-from linda.business.finance import FinanceError, FinanceService, ParseError, Tx, fmt_amount
+from linda.business.finance import (FinanceError, FinanceService, ParseError, Tx, clean_description, fmt_amount,
+                                    llm_json)
 
 YES = {"yes", "y", "ok", "ha", "da", "ага", "да", "👍"}
 NO = {"no", "n", "cancel", "/cancel", "yo'q", "yoq", "нет", "отмена"}
@@ -21,6 +22,19 @@ SUMMARY = ("/summary", "summary", "/balance", "balance", "/finance")
 # a transaction starts with an optional sheet prefix, then + or − and a digit: "-40 000 ...", "c: +670 000 ..."
 TX_START = re.compile(r"^\s*(?:(?:c|co|biz|company|kompaniya|компания|m|my|personal|shaxsiy|личное)\s*[:,]\s*)?"
                       r"[+\-\u2212\u2013\u2014]\s*\d", re.I)
+
+
+REPLY_SYSTEM = (
+    "The assistant asked the user a question about a money entry it has NOT written yet. Read the user's reply "
+    "(English, Russian, Uzbek, often mixed) and return ONLY JSON: "
+    '{"action": "...", "sheet": null, "description": null}.\n'
+    "action: \"add\" (put it into the suggested existing row), \"new\" (its own row), \"yes\" (write it as "
+    "shown), \"cancel\" (do not write it), \"move\" (the user says it belongs to another sheet; set sheet), "
+    "\"other\" (the reply is not about this entry at all).\n"
+    "sheet: \"company\" or \"my_finance\" when the reply names the sheet, else null. "
+    "description: only if the user corrects what the entry is for, their words, else null.\n"
+    "\"no, it is for company finance\" -> move to company. \"no\" alone -> cancel. When unsure -> other."
+)
 
 
 class FinanceChat:
@@ -87,6 +101,46 @@ class FinanceChat:
             return f"❓ {e}"
         except FinanceError as e:
             return f"⚠️ {e}"
+
+    def answer(self, text: str) -> Optional[str]:
+        """A free-form reply to the waiting question ("no it is for company finance"), read by the LLM.
+        None = not an answer to it: the router carries on as usual and the question stays open."""
+        waiting = self.pending or self.merge_q
+        chooser = getattr(self.svc, "chooser", None)
+        if not waiting or not chooser or self.clock() > waiting[1]:
+            return None
+        tx = waiting[0]
+        if self.merge_q:
+            q = (f"“{tx.description}” {fmt_amount(tx.amount)} UZS ({tx.type}) to sheet {tx.sheet}: it looks like the "
+                 f"existing row “{tx.ask}”. Add it there, or a new row?")
+        else:
+            q = f"Write to sheet {tx.sheet}: {tx.type} {fmt_amount(tx.amount)} UZS, “{tx.description}”? yes / no"
+        obj = llm_json(chooser, REPLY_SYSTEM, f"QUESTION: {q}\nREPLY: {text.strip()}")
+        act = (obj or {}).get("action")
+        sheet = (obj or {}).get("sheet")
+        if sheet in self.svc.sheets() and sheet != tx.sheet:
+            act = "move"
+        if act == "cancel":
+            self.pending = self.merge_q = None
+            return "Cancelled, nothing was written."
+        if act == "move" and sheet in self.svc.sheets():
+            self.pending = self.merge_q = None
+            tx.sheet, tx.sheet_named, tx.ask, tx.prev_amount = sheet, True, None, None
+            tx.description = clean_description((obj or {}).get("description"), tx.raw + " " + text) or tx.description
+            if self.svc.needs_confirmation(tx):
+                self.pending = (tx, self.clock() + self.confirm_ttl)
+                return f"Moved to {sheet}:\n{self.svc.describe(tx)}\n\nReply yes to add, no to cancel."
+            try:
+                return self._write(tx, confirmed=False)
+            except FinanceError as e:
+                return f"⚠️ {e}"
+        if act == "add" and self.merge_q:
+            return self.handle("add")
+        if act == "new" and self.merge_q:
+            return self.handle("new")
+        if act == "yes":
+            return self.handle("yes")
+        return None
 
     def _confirm(self) -> str:
         if not self.pending or self.clock() > self.pending[1]:
