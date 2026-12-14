@@ -317,7 +317,7 @@ assert not phone_like("+113 876 000 grant")
 assert amount_first("company\n+395000") == "company\n+395000"   # no description: not rewritten
 
 # ================= the LLM reads what the code's keywords miss (Telegram, 11 Dec) =================
-from linda.business.finance import Tx, UNDERSTAND_SYSTEM, clean_description
+from linda.business.finance import Tx, UNDERSTAND_SYSTEM, UNSIGNED_SYSTEM, clean_description
 from linda.business.finance_chat import REPLY_SYSTEM
 seen = []
 def smart_llm(system, user):
@@ -326,6 +326,11 @@ def smart_llm(system, user):
         if "company finance" in user:
             return '{"sheet": "company", "description": "Dilnoz xolamga"}'
         return 'not json at all'                                     # broken answer: the code's reading stays
+    if system == UNSIGNED_SYSTEM:
+        if "Oson prava" in user:
+            return ('{"entry": true, "type": "expense", "sheet": %s, "description": "Oson prava gentra podpiska"}'
+                    % ('"my_finance"' if "my finance" in user else "null"))
+        return '{"entry": false}'
     if system == REPLY_SYSTEM:
         if "company" in user.split("REPLY:")[1]:
             return '{"action": "move", "sheet": "company", "description": null}'
@@ -356,6 +361,17 @@ assert "Moved to company" in r and "1 200 000" in r and "Reply yes" in r, r
 assert chat_ai.pending and not chat_ai.merge_q and my_api.cells[("C", 2)] == 300000
 r = chat_ai.handle("yes")
 assert r.startswith("✅ company") and my_api.cells[("C", 2)] == 300000, r
+# no sign (Telegram, 14 Dec): the LLM says it is an entry; the amount is the code's number
+e = svc_ai.as_entry("83000\nOson prava gentra podpiska\n\nmy finance")
+assert e == "-83000 Oson prava gentra podpiska\nmy finance", e
+t = svc_ai.parse(e); assert (t.sheet, t.type, t.amount, t.description) == ("my_finance", "expense", 83000, "Oson prava gentra podpiska"), t
+assert svc_ai.as_entry("my finance 83000\nOson prava gentra podpiska").startswith("-83000 Oson prava")
+assert svc_ai.as_entry("83000\nOson prava gentra podpiska") == "-83000 Oson prava gentra podpiska\nmy finance"
+for keep in ("100 ta savol tayyorla", "1234", "998901234567 Ali", "90 123 45 67 Ali", "-40 000 lunch",
+             "/summary 2026", "how much did I spend in 2026?"):
+    assert svc_ai.as_entry(keep) == keep, keep                     # not an entry, or already one
+assert FinanceService(cfg, db_path=tempfile.mktemp(suffix=".db"), chooser=None).as_entry("83000 taxi") == "83000 taxi"
+
 chat_ai.merge_q = (Tx("my_finance", "expense", 5000, "Taxi", dt.date.today(), raw="-5000 taxi", ask="X"), chat_ai.clock() + 90)
 assert chat_ai.answer("forget it") == "Cancelled, nothing was written." and not chat_ai.awaiting()
 

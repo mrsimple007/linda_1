@@ -121,6 +121,12 @@ def _on_telegram_text(agent, tg, text):
     pend = getattr(agent, "_fin_pending", None)
     if pend and not _pin_like(t, _fin_pin(agent)):
         agent._fin_pending = None                            # not a PIN: the PIN question is dropped, route normally
+    fin = getattr(agent, "finance", None)
+    if fin and not getattr(agent, "_fin_pending", None) and not TX_ENTRY.match(t) and not t.startswith("/"):
+        entry = fin.as_entry(t)                          # "83000 taxi" (no sign): the LLM says if it is money
+        if entry != t:
+            print(f"[route] unsigned entry -> {entry[:60]!r}")
+            t = entry
     is_tx = bool(TX_ENTRY.match(t)) and not phone_like(t)   # '+395000 Ali' is money, '+998 90 ...' a phone
     if not getattr(agent, "_fin_pending", None) and not is_tx:   # a PIN reply must reach the finance gate first
         try:

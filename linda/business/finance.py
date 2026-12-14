@@ -271,15 +271,30 @@ def parse_message(text: str, default_sheet: str = "my_finance", today: Optional[
 UNDERSTAND_SYSTEM = (
     "You read ONE money entry the user sent to their assistant (English, Russian, Uzbek, often mixed, any word order). "
     "The amount, sign and date are already read by code: never change them. Decide two things.\n"
-    "sheet: \"company\" (the user's business: client payments and orders, staff, ads, servers, bots, business "
-    "transfers) or \"my_finance\" (personal and family: food, relatives, gifts, home, transport). If the message names "
-    "a sheet in ANY words or position (company, company finance, kompaniya, biznes, firma uchun, my finance, shaxsiy, "
-    "personal, ...), follow it even if the rest looks personal. If it names none, use \"company\" only when the entry "
-    "is clearly business, otherwise \"my_finance\".\n"
+    "sheet: \"company\" or \"my_finance\", only if the message names a sheet in ANY words or position (company, company finance, kompaniya, biznes, firma uchun, my finance, shaxsiy, "
+    "personal, ...), follow it even if the rest looks personal. If it names NO sheet, return null: never guess "
+    "from what the money was for.\n"
     "description: the user's own words for what it was, WITHOUT the words that name the sheet; do not translate, "
     "shorten or add anything else.\n"
     'Return ONLY JSON like {"sheet": "company", "description": "Dilnoz xolamga"}.'
 )
+
+
+UNSIGNED_SYSTEM = (
+    "The user wrote to their assistant a message that has a number but no + or - sign (English, Russian, Uzbek, often "
+    "mixed). Decide if it is a money entry to log, like '83000 taxi' or 'my finance 50 000 obed' (no sign usually means "
+    "money spent). It is NOT an entry when it is a question, a phone number, a quantity of something "
+    "('100 ta savol'), a year, a code or a note about something else.\n"
+    'Return ONLY JSON: {"entry": true, "type": "expense" or "income", "sheet": "company" or "my_finance" or null, '
+    '"description": "..."}. type: "income" only if the words say money came in (oldim, tushdi, keldi, received, '
+    "salary, client paid...). sheet: only if the message names a sheet in any words (company, company finance, "
+    "kompaniya, my finance, personal, shaxsiy, ...), else null. description: the user's own words for what it was, "
+    'without the number and without sheet words. Not an entry: {"entry": false}.'
+)
+# an unsigned amount that starts a line, optionally after a sheet word: "83000 taxi", "my finance 83 000\ntaxi"
+_UNSIGNED = re.compile(
+    r"^\s*(?:(?:my[\s_-]?finance|personal|shaxsiy|личное|company|kompaniya|компания|biz|business)\s*[:,]?\s*)?"
+    rf"(?P<num>{_GROUP}|\d{{3,}})(?![\d.,])(?!\s+\d)\s*(?P<mult>mln|ming|k|млн|тыс)?(?!\w)", re.I | re.M)
 
 
 def clean_description(desc, raw: str) -> Optional[str]:
@@ -813,6 +828,29 @@ class FinanceService:
         if self.chooser and not tx.sheet_named:   # no sheet word the code knows: the LLM reads the message
             self.understand(tx)
         return tx
+
+    def as_entry(self, text: str) -> str:
+        """'83000\nOson prava podpiska\n\nmy finance' (no sign) -> '-83000 Oson prava podpiska\nmy finance' when the
+        LLM says it is a money entry. The amount is always the number the code found; anything else comes back as is."""
+        t = text.strip()
+        if not self.chooser or len(t) > 300 or t.count("\n") > 5 or re.match(r"^\s*[+\-\u2212\u2013\u2014/]", t):
+            return text
+        m = _UNSIGNED.search(t)
+        if not m or phone_like(t[m.start("num"):]):
+            return text
+        rest = (t[:m.start("num")] + " " + t[m.end():]).strip()
+        if not re.search(r"[^\W\d_]{2}", _SHEET_AT_END.sub("", " " + rest) if rest else ""):
+            return text                    # a bare number (a PIN, a quantity): nothing to log
+        obj = llm_json(self.chooser, UNSIGNED_SYSTEM, f'MESSAGE: "{t}"')
+        if not obj or obj.get("entry") is not True:
+            return text
+        desc = clean_description(obj.get("description"), t)
+        if not desc:
+            return text
+        sign = "+" if obj.get("type") == "income" else "-"
+        sheet = obj.get("sheet") if obj.get("sheet") in self.sheets() else self.cfg.get("default_sheet", "my_finance")
+        mark = "company" if sheet == "company" else "my finance"
+        return f"{sign}{m.group('num')}{(m.group('mult') or '')} {desc}\n{mark}"
 
     def sheets(self) -> list:
         return list((self.cfg.get("sheets") or {}).keys()) or ["my_finance", "company"]

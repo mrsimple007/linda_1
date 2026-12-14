@@ -95,7 +95,7 @@ class FinanceChat:
             note = self._dropped()
             if self.svc.needs_confirmation(tx):
                 self.pending = (tx, self.clock() + self.confirm_ttl)
-                return f"{note}{self.svc.describe(tx)}\n\nReply yes to add, no to cancel."
+                return f"{note}{self.svc.describe(tx)}\n\nReply yes to add, no to cancel, or name the other sheet."
             return note + self._write(tx, confirmed=False)
         except ParseError as e:
             return f"❓ {e}"
