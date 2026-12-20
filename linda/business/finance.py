@@ -911,11 +911,12 @@ class FinanceService:
             self.audit("finance.add", args, f"ok row {tx.row}" + (" (merged)" if slot.merge else ""), confirmed)
         return tx
 
-    def undo_last(self, sheet: Optional[str] = None) -> Tx:
+    def undo_last(self, sheet: Optional[str] = None, db_id: Optional[int] = None) -> Tx:
+        """The newest entry Linda wrote (of that sheet), or exactly entry db_id."""
         with self._lock:
             q = "SELECT * FROM finance WHERE status='active' AND source NOT IN ('sheet', 'import')" + \
-                (" AND sheet=?" if sheet else "") + " ORDER BY id DESC LIMIT 1"
-            rows = self._run(q, (sheet,) if sheet else (), fetch=True)
+                (" AND sheet=?" if sheet else "") + (" AND id=?" if db_id else "") + " ORDER BY id DESC LIMIT 1"
+            rows = self._run(q, tuple(x for x in (sheet, db_id) if x), fetch=True)
             if not rows:
                 raise FinanceError("Nothing to undo.")
             r = rows[0]

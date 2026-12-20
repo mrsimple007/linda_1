@@ -59,7 +59,9 @@ class FinanceChat:
         self.pending = self.merge_q = None
         if not old or self.clock() > old[1]:
             return ""
-        return f"(Not saved: “{old[0].description}” {fmt_amount(old[0].amount)}, it was waiting for your answer.)\n\n"
+        txs = old[0] if isinstance(old[0], list) else [old[0]]
+        what = ", ".join(f"“{t.description}” {fmt_amount(t.amount)}" for t in txs)
+        return f"(Not saved: {what}, it was waiting for your answer.)\n\n"
 
     def handle(self, text: str) -> Optional[str]:
         if not self.matches(text):
@@ -107,8 +109,8 @@ class FinanceChat:
         None = not an answer to it: the router carries on as usual and the question stays open."""
         waiting = self.pending or self.merge_q
         chooser = getattr(self.svc, "chooser", None)
-        if not waiting or not chooser or self.clock() > waiting[1]:
-            return None
+        if not waiting or not chooser or self.clock() > waiting[1] or isinstance(waiting[0], list):
+            return None                          # a batch from a long message: only yes / no
         tx = waiting[0]
         if self.merge_q:
             q = (f"“{tx.description}” {fmt_amount(tx.amount)} UZS ({tx.type}) to sheet {tx.sheet}: it looks like the "
@@ -148,6 +150,14 @@ class FinanceChat:
             return "Nothing waiting for confirmation (it may have expired)."
         tx, _ = self.pending
         self.pending = None
+        if isinstance(tx, list):                 # several company entries from one long message
+            out = []
+            for one in tx:
+                try:
+                    out.append(self._write(one, confirmed=True, merge=False))
+                except FinanceError as e:
+                    out.append(f"⚠️ {one.description}: {e}")
+            return "\n".join(out)
         return self._write(tx, confirmed=True)
 
     def _write(self, tx: Tx, confirmed: bool, merge=None) -> str:

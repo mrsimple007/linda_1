@@ -80,7 +80,24 @@ def _typing(tg, status=None):
         drop(mid)
 
 
+_HANDLE_LOCK = threading.RLock()     # a joined long message is delivered from a timer thread
+
+
 def on_telegram_text(agent, tg, text):
+    from linda.skills import digest
+    t = digest.join_parts(text.strip(), lambda full: _handle_text(agent, tg, full))
+    if t is None:
+        print(f"[route] part of a long message ({len(text)} chars), waiting for the rest")
+        return
+    return _handle_text(agent, tg, t)
+
+
+def _handle_text(agent, tg, text):
+    with _HANDLE_LOCK:
+        return _handle_text_locked(agent, tg, text)
+
+
+def _handle_text_locked(agent, tg, text):
     t = text.strip()
     quick = t.startswith("/") and t.split()[0].lower() in ("/start", "/help", "/tasks", "/notes", "/clients", "/birthdays")
     from linda.business import bot_stats
@@ -121,6 +138,16 @@ def _on_telegram_text(agent, tg, text):
     pend = getattr(agent, "_fin_pending", None)
     if pend and not _pin_like(t, _fin_pin(agent)):
         agent._fin_pending = None                            # not a PIN: the PIN question is dropped, route normally
+    from linda.skills import digest
+    which = digest.undo_command(t)
+    if which is not None and getattr(agent, "_digest", None):    # "undo 3" / "undo all" after a long message
+        print(f"[route] digest undo {which}")
+        return tg.send_styled("Undo", icon="↩️", intro="\n".join(digest.undo(agent, which)))
+    if not getattr(agent, "_fin_pending", None) and digest.is_long(t) and not TX_ENTRY.match(t):
+        from linda.business import clients
+        if not clients.looks_like_client(t) and digest.handle(agent, tg, t):   # pasted client cards keep their path
+            print(f"[route] long message -> digest ({len(t)} chars)")
+            return
     fin = getattr(agent, "finance", None)
     if fin and not getattr(agent, "_fin_pending", None) and not TX_ENTRY.match(t) and not t.startswith("/"):
         entry = fin.as_entry(t)                          # "83000 taxi" (no sign): the LLM says if it is money
