@@ -1,35 +1,44 @@
-# --- web mode (python server.py) ---
-fastapi
-uvicorn[standard]
-google-genai
-ollama>=0.6            # offline fallback + embeddings for notes search
-edge-tts
-psycopg[binary]         # read-only questions about the bots' Supabase database (bot_stats)
-mlx-whisper            # local speech-to-text (Apple Silicon)
-webrtcvad-wheels       # voice activity detection for the local mic (prebuilt webrtcvad)
-sounddevice            # raw mic for music analysis / tuner
-numpy
-librosa
-pyyaml
-python-dotenv
-chess>=1.11                  # python-chess (the "python-chess" name is only a shim for this one)
-python-docx
-pypdf
-requests
-pyobjc-framework-EventKit
-httpx                  # only for tests/test_server.pyopenai
-openai
-google-api-python-client
-google-auth
-requests
-pyyaml
-google-api-python-client
-google-auth
-requests
-pyyaml
+# Linda: pip install -r requirements.txt   (Python 3.12, Apple Silicon Mac)
+# One list for every mode: telegram_bot.py, server.py (web), main.py (terminal voice), linda_mcp.py.
+# Floors are the versions in use on 2026-12-12; mcp is pinned because its API still moves.
 
-google-api-python-client
-google-auth
-requests
-pyyaml
-mcp==1.26.0              # linda_mcp.py: Linda's tools for Dictator / MCP clients
+# --- core: config, models, data
+python-dotenv>=1.2
+pyyaml>=6.0
+pydantic>=2.14
+requests>=2.34
+google-genai>=3.5            # Gemini (web questions, fallback, transcription)
+openai>=3.55                 # OpenAI-compatible providers: Groq, Mistral (linda/providers.py)
+ollama>=0.6                  # offline fallback + embeddings for notes search
+
+# --- Telegram, finance, clients, bot stats
+google-api-python-client>=2.202   # Google Sheets (finance, clients)
+google-auth>=2.62                 # service account for Sheets
+psycopg[binary]>=3.3              # read-only questions about the bots' Supabase database (bot_stats)
+
+# --- web mode (server.py, app_window.py)
+fastapi>=0.163
+uvicorn[standard]>=0.54
+
+# --- voice: speech in and out, music analysis
+mlx-whisper>=0.4             # local speech-to-text (Apple Silicon)
+webrtcvad-wheels>=2.0        # voice activity detection for the local mic
+sounddevice>=0.5             # raw mic for music analysis / tuner
+numpy>=2.5
+librosa>=1.0
+edge-tts>=7.3                # neural voices, incl. Uzbek (online)
+
+# --- skills
+chess>=1.11                  # python-chess (the "python-chess" name is only a shim for this one)
+python-docx>=1.2             # Word files -> quizzes
+pypdf>=7.1
+pyobjc-framework-EventKit>=13.0   # macOS Calendar
+
+# --- MCP server for Dictator / MCP clients (linda_mcp.py)
+mcp==1.26.0
+
+# --- tests (tests/test_server.py uses FastAPI's TestClient)
+httpx>=0.28
+
+# --- optional, not installed by default
+# pywebview                  # python app_window.py: Linda in a native window instead of a browser tab

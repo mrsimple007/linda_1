@@ -21,6 +21,9 @@ HALLUCINATIONS = {"", "thank you", "thanks for watching", "you", "bye",
                   "спасибо за просмотр", "продолжение следует"}
 
 HALLUCINATIONS |= {"рецепт смотрите под видео", "подписывайтесь на канал", "продолжение следует..."}
+# YouTube outros Whisper writes over silence or noise
+HALLUCINATIONS |= {"we'll see you next time", "see you next time", "thanks for watching!", "please subscribe",
+                   "thank you for watching", "subscribe to the channel"}
 
 
 class STT:

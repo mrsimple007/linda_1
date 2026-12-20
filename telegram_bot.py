@@ -118,7 +118,7 @@ def one_instance():
     return fh
 
 
-def run(with_scheduler=False):
+def run(with_scheduler=True):
     os.chdir(ROOT)
     sys.path.insert(0, str(ROOT))
     _lock = one_instance()                                   # noqa: F841  (keep the file open)
@@ -196,7 +196,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Linda: Telegram bot only")
     ap.add_argument("command", nargs="?", default="run", choices=["run", "install", "uninstall", "status", "logs"])
     ap.add_argument("--awake", action="store_true", help="install: keep the Mac from idle-sleeping")
-    ap.add_argument("--with-scheduler", action="store_true", help="run: also start the daily scheduler")
+    ap.add_argument("--with-scheduler", action="store_true", help="(default now; kept for old commands)")
+    ap.add_argument("--no-scheduler", action="store_true", help="run: do not start the daily scheduler")
     a = ap.parse_args(argv)
     if a.command == "install":
         install(a.awake)
@@ -209,7 +210,7 @@ def main(argv=None):
         LOG.touch()
         os.execvp("tail", ["tail", "-n", "50", "-f", str(LOG)])
     else:
-        run(a.with_scheduler)
+        run(not a.no_scheduler)
 
 
 if __name__ == "__main__":

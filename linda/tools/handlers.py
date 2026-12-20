@@ -283,7 +283,7 @@ def execute(agent, name, args, text):
 def missing(it):
     """Required fields the local model left at their default. Used to reject guessed intents."""
     spec = SPEC.get(it.intent)
-    if not spec:
+    if not spec or it.intent == "telegram_send":   # empty text = "send that": send_last() sends the last answer
         return []
     out = []
     for p in spec[3]:

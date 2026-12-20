@@ -18,6 +18,7 @@ from linda.store import Store
 agent_mod.online = lambda: True
 tmp = pathlib.Path(tempfile.mkdtemp())
 cfg = defaults_only(); cfg["data_dir"] = str(tmp / "data")
+cfg["db_path"] = str(tmp / "t.db")       # never the default repo linda.db (finance would merge a stray one)
 today = datetime.date.today()
 
 

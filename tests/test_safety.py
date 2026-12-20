@@ -38,7 +38,12 @@ def main():
     assert request_is_supported("timer", "Set a timer for 90 seconds")
     assert not request_is_supported("morning", "Can you help me?")
     assert request_is_supported("morning", "Good morning")
-    assert not agent.run_action("telegram_send", {"text": "hello"},
+    # telegram_send only messages the owner's own chat: reversible tier, runs at once and is audited
+    assert permission_tier("telegram_send") == 1
+    assert agent.run_action("telegram_send", {"text": "hi me"}, lambda: ran.append("tg"))
+    assert ran == ["tg"]
+    ran.clear()
+    assert not agent.run_action("calendar_add", {"title": "hello"},
                                 lambda: ran.append("sent"))
     assert ran == []
     assert agent.handle_confirmation("yes")
@@ -64,15 +69,16 @@ def main():
 
     entries = store.q("SELECT tool,arguments,result,confirmed_by FROM audit_log ORDER BY id")
     assert [(row[0], row[2], row[3]) for row in entries] == [
-        ("telegram_send", "confirmation_required", None),
-        ("telegram_send", "completed", "user"),
+        ("telegram_send", "completed", None),
+        ("calendar_add", "confirmation_required", None),
+        ("calendar_add", "completed", "user"),
         ("delete_birthday", "confirmation_required", None),
         ("delete_birthday", "completed", "user"),
         ("clipboard", "confirmation_required", None),
         ("clipboard", "superseded_by_new_request", None),
         ("process_download", "rejected_unsubstantiated", None),
     ]
-    assert '"hello"' in entries[0][1] and '"A"' in entries[2][1]
+    assert '"hi me"' in entries[0][1] and '"hello"' in entries[1][1] and '"A"' in entries[3][1]
 
     print("Safety and audit checks passed")
 

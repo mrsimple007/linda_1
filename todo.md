@@ -1,198 +1,125 @@
-# Linda: Process, Status and Roadmap
+# Linda: Status and Roadmap
 
-Last updated: 2026-11-06 · Owner: Muslimbek · Platform: macOS, Python 3.9 (end of life, see roadmap)
+Last updated: 2026-12-12 · Owner: Muslimbek · Platform: macOS (Apple Silicon), Python 3.12 (.venv)
 
-Status legend: ✅ seen working in the logs · 🟡 code written, not yet confirmed in your logs · 🔴 broken or open · ⬜ not started
+Status legend: ✅ verified (tests pass or seen working live) · 🟡 built, not re-verified · 🔴 broken or missing · ⬜ not started
 
 ---
 
 ## 1. What Linda is
 
-A voice assistant for one person. She listens (Whisper, local), decides what to do (LLM with tools), acts (Python skills, SQLite, markdown notes), and answers by voice and on a web screen. English, Russian and Uzbek.
+A personal assistant for one person, in English, Russian and Uzbek. She understands (LLM agent loop with tools), acts
+(Python skills, SQLite, Markdown notes, Google Sheets) and answers. **Telegram is now the main channel**; voice (web or
+terminal), Yandex Alice and MCP (Telegram's Dictator) are the others.
 
-**Working principle:** code validates and stores, the LLM understands and phrases. The model should look data up itself, not be told rules per topic.
+**Working principle:** code validates and stores, the LLM understands and phrases. The model looks data up itself
+(`recall`, `query_data`); it is not given per-topic rules.
 
-## 2. Architecture today
+## 2. How it runs today
 
-```
- Mic -> VAD -> Whisper (mlx large-v3-turbo) -> noise filter -> wake word / window -> text
- UI text box -----------------------------------------------------------------------^
-                                    |
-                 server.run_command (one command at a time, cancellable)
-                                    |
-   Brain.handle:  chess/quiz/review session -> fastpath rules -> own-facts rules?
-                                    |
-        +---------------------------+-----------------------------+
-        | providers first (Groq, Groq-20b, Mistral)               | Gemini (web questions only,
-        | Brain._agent_loop: recall -> write tools -> answer      |  news, weather; 20 req/day free)
-        +---------------------------+-----------------------------+
-                                    | all down
-                          local router (Ollama) + sanitize()
-                                    |
-              tools.py TABLE -> Agent.do_* handlers (speak canned phrases)
-                                    |
-        Speaker (edge-tts, `say` fallback) <- sentences    UI <- websocket panels
-```
-
-### Where data lives
-
-| Data | Store | Notes |
+| Piece | Entry point | Status |
 |---|---|---|
-| Birthdays | `linda.db` table `birthdays`, mirrored to `data/birthdays.md` | Mirror rewritten after each change; md edits sync back every 60 s |
-| Tasks | `tasks` (id, title, due, status, ...) | Time of day in side table `task_times` |
-| Songs | `songs` | Composer and notes in side table `song_meta` |
-| Practice | practice table (name not confirmed) | Weekly summary shown in UI |
-| Profile, goals, ideas | `data/profile.md`, `goals.md`, `ideas.md` | "## Learned" section is written by memory consolidation |
-| Progress log | `data/projects/<project>.md`, one dated line per entry | Indexed for notes search |
-| Journal, notes, papers | `data/journal`, `notes`, `papers`, `projects` | Embedded with nomic-embed-text, `search_notes` |
-| Conversation memory | summarised every 6 turns into profile "Learned" and journal | Replaced the old "Recent" panel |
-| Secrets | `.env` | Gemini, Groq, Mistral, Telegram, Spotify |
+| Telegram bot | `python telegram_bot.py` (`install` = LaunchAgent: start at login, restart after crash) | ✅ running, but started by hand (not installed) and **without the scheduler** (see problem 1) |
+| Web / voice | `python server.py` (also runs the scheduler and calendar watcher) | 🟡 not running at the moment |
+| Terminal voice | `python main.py` | 🟡 |
+| MCP for Dictator | `linda_mcp.py` (docs/dictator/linda.md) | 🟡 |
+| Yandex Alice | `/alice/...` webhook in `server.py` (docs/alisa_integration.md) | 🟡 |
 
-### Main files
+**Data** lives outside git in `~/LindaData/` (`linda.db` + `data/*.md`, `songs.yaml`). Secrets in `.env`.
+**LLM chain** (`config.yaml` `providers`): Groq 120b, Groq 20b, Gemini (two keys), Mistral, Groq Qwen; then Gemini direct, then local Ollama.
 
-| File | Role |
-|---|---|
-| `server.py` | FastAPI, websocket, panels snapshot, birthday sync, memory consolidation |
-| `linda/brain.py` | Command routing, quota handling, provider fallback, `_agent_loop` |
-| `linda/providers.py` | OpenAI-compatible providers (Groq, Mistral), cooldowns, tool list `CORE` |
-| `linda/tools.py` | Tool schemas (`TABLE`), executors, `recall_data`, `memory_index`, helpers |
-| `linda/agent.py` | `do_*` skills, chat, chess, Telegram, birthdays |
-| `linda/domains.py` | Practice, quiz, tasks, docs, review mixins |
-| `linda/router.py` | Local intent classifier and `sanitize()` guard |
-| `linda/fastpath.py` | Regex commands that need no LLM |
-| `linda/ears.py`, `audio.py`, `stt.py` | Listening, noise filter, Whisper |
-| `linda/tts.py` | Speech output |
-| `ui/index.html`, `style.css`, `app.js` | Web screen |
+**Tests**: all 8 suites pass (2026-12-12), offline, on temporary databases:
+
+```bash
+for t in test_safety test_server smoke smoke_v3 stt_smoke clients_test finance_test chess_coach_test; do .venv/bin/python tests/$t.py | tail -1; done
+python check_setup.py        # keys, models, folders, mic (makes one real Gemini call)
+```
 
 ## 3. What is done
 
-### Reliability and models
-- 🟡 Provider chain: Groq (gpt-oss-120b), Groq-20b, Mistral, then local Ollama. Each has its own cooldown.
-- 🟡 Quota message is only logged, never spoken.
-- 🟡 Providers are tried first; Gemini is kept for web questions to save its 20 requests per day.
-- 🟡 Any Gemini failure (timeout, quota) falls back instead of silence.
-- 🟡 Gemini timeout set to a minimum of 10 s (Gemini rejects less).
-- 🟡 Empty provider answers move on to the next provider.
-- 🟡 Duplicate tool names are removed by keeping the last `TABLE` row.
-
-### Understanding and safety
-- ✅ `sanitize()` rejects intents the user's words cannot support (guard active at startup).
-- 🟡 Invented numbers for minutes are corrected from what was said; absurd values are asked back.
-- 🟡 Noise filter in `ears.py` drops Whisper hallucinations ("Музыка", "Рецепт", "Субтитры...") and unknown single words.
-- 🟡 Tool calls leaked as text (`default_api:...`) are never spoken.
-
-### Memory
-- 🟡 `recall(kind, query)` lets the model read any store; the prompt only carries a short index.
-- 🟡 Agent loop: model recalls, calls a write tool, reads the result, answers in its own words.
-- 🟡 Birthdays: DB and `birthdays.md` stay in sync both ways; a changed date updates the record.
-- ✅ Progress log: "today I worked on..." is saved with its date and appears in answers.
-- 🟡 Memory consolidation: every 6 informative turns (or 10 minutes idle) the LLM extracts lasting facts and one summary line.
-
-### Skills
-- ✅ Tasks: several per sentence, duplicates blocked by meaning, due date and time.
-- 🟡 `task_done` by id after the model reads the list.
-- ✅ Birthdays: own birthday saved under your name, year shown.
-- 🟡 Songs: title, composer and notes; duplicates caught by base title.
-- 🟡 Practice log with real dates ("yesterday"); `_backdate` was written without seeing `store.py`.
-- 🟡 Spotify: search by keys plus AppleScript play; honest message when only the search page opens.
-
-### Language and voice
-- 🟡 LLM answers in the language of the user's message; the header selector only sets short built-in phrases.
-- 🟡 Uzbek rules: Latin script only, polite "siz", short answers.
-- 🟡 Voice choice by script and Uzbek word check in `tts.py`.
-- 🟡 Friendlier personality in the system prompt.
-
-### UI
-- 🟡 New `index.html`, `style.css`, `app.js`: greeting, orb states, minimal panels, chess, quiz, galaxy. Recent panel removed.
+- ✅ **Telegram**: free text through the Brain agent loop; reply cards read back from the DB what really changed; commands
+  `/today /news /tasks /done /plans /idea /notes /birthdays /clients /client /summary /balance /finance /help`.
+- ✅ **Finance**: `-40 000 lunch` / `c: +670 000 ...` into two Google Sheets + mirror in `linda.db`; reports from the
+  sheets behind a PIN (5-min session, lockout); LLM reads what keywords miss, asks before merging into a guessed row.
+- ✅ **Clients** (agency): Sheet + DB, step progress ("expatrio done", "8 step undone", "got the visa"), passwords hidden.
+- 🟡 **Bot stats**: read-only questions over the Simple Quizzer / Simple Slides Supabase DB.
+- ✅ **Tasks**: several per message, duplicates by meaning, due date + time, grouped by day, `tasks.md` mirror.
+- 🟡 **Proactive** (`linda/skills/proactive.py`): deadline reminders, client follow-ups, Sunday weekly review; also by hand.
+- 🟡 **Second brain**: searchable Telegram chat log, decisions file, search by meaning (bge-m3), related links.
+- 🟡 **Memory**: `recall` over every store, memory consolidation into profile/journal, progress logs per project.
+- 🟡 **Music**: songs with statuses + suggestions, practice log, planner, pitch/timing analysis, tuner.
+- 🟡 **Other skills**: birthdays (DB ⇄ `birthdays.md`), chess (Stockfish), quizzes, smart-home lamps (Alisa), Spotify, calendar.
+- ✅ **Safety**: permission tiers (read-only / reversible / confirm / confirm-delete), audit log, request guard rejects
+  intents the words do not support.
+- ✅ **STT**: "fast" mode (one Whisper pass, language from text), hallucination filter incl. YouTube outros.
+- ✅ **Chess coach** (2026-12-12): blitz/rapid only (Lichess / PGN), adds only new games on each sync, Stockfish analysis with 3 engines in parallel, a 3-part report (numbers incl. fast vs slow moves, real example positions, AI coach's notes), weekly progress (Sundays, `/chess week`), questions in plain words ("my losses in the Caro-Kann"), puzzles from your own mistakes: repeats + 5 new a day.
+- ✅ **MCP**: Dictator reads all data (`linda_sql`, `linda_files`, `linda_recall`) and changes it only via `ask_linda`.
 
 ## 4. Open problems
 
 | # | Problem | Impact | Next step |
 |---|---|---|---|
-| 1 | 🔴 Telegram: tool runs, nothing arrives | Greetings and lists not delivered | Run the `Telegram.send` test; read `telegram.py` |
-| 2 | 🔴 Gemini free tier: 20 requests per day per model | News, weather, web answers die after a few uses | Enable billing, or add a flash-lite model |
-| 3 | 🔴 Groq free tier: 8K tokens per minute | 429s every few minutes, switching costs about 1 s | Shorter prompt, paid tier, or smaller tool list |
-| 4 | 🟡 Local model path has no `recall` and no loop | Offline answers are weak | Ollama tool calling with qwen3:8b (`think=False`) |
-| 5 | 🟡 Gemini path still single-shot and speaks canned phrases | Different behaviour from the Groq path | One loop for all providers |
-| 6 | 🔴 Whisper hallucinates on silence and noise | Wasted requests, wrong commands | Set `no_speech_threshold` in `stt.py`; use headphones |
-| 7 | 🟡 She can hear herself on speakers | Echo commands | Headphones or echo cancellation |
-| 8 | 🟡 Canned phrases in `i18n.py` are dry | Tone is inconsistent | Rewrite warm phrases in three languages |
-| 9 | 🟡 Uzbek quality on Groq and local models is weak | Wrong words, mixed scripts | Use Gemini for long Uzbek text when available |
-| 10 | 🔴 Python 3.9 is end of life | Library warnings, future breakage | Move to 3.11 or newer |
-| 11 | 🟡 Same name for two people overwrites a birthday | Data loss | Unique key on name and relation |
+| 1 | ✅ ~~Scheduler does not run in bot-only mode~~ **fixed 2026-12-12**: `telegram_bot.py run` starts it by default (`--no-scheduler` to skip); a file lock (`logs/.scheduler.lock`) lets only one process (bot or server.py) run it | | |
+| 2 | 🔴 **Messages sent while the bot is offline are dropped.** `Telegram.listen()` → `skip_backlog()` jumps past every waiting update at start | A finance entry or task sent while the Mac slept is silently lost | Process the backlog (or only messages from the last N hours) and say "catching up on 3 messages" |
+| 3 | 🔴 **No automatic backups** of `~/LindaData/linda.db` (finance, clients, tasks); only hand-made `.bak` copies | One bad write or disk problem loses months of data | Daily `sqlite3 .backup` with rotation (7 daily + 4 weekly), ideally to iCloud/another disk |
+| 4 | 🔴 **Bot not installed as a service** | Does not come back after a crash or reboot; `logs/telegram_bot.log` stale since 19 Nov | `python telegram_bot.py install --awake` (inside the venv), after problem 1 is fixed |
+| 5 | 🟡 Provider `gemini-1` reads `GEMINI_API_KEY_1`, but `.env` has `GEMINI_API_KEY` | That fallback is silently disabled | `key_env: GEMINI_API_KEY` in `config.yaml` |
+| 6 | 🟡 Default `db_path` in `linda/config.py` is the repo-relative `linda.db`; finance merges a stray repo `linda.db` into the real DB at start | Any script/test using defaults writes to a repo DB that is then merged (happened 2026-11-24) | Default to `~/LindaData/linda.db`, or merge only with a confirmation |
+| 7 | 🟡 Telegram ignores voice notes, photos and files (only text/caption reach the handler) | Can't dictate on the go or send a receipt | Voice note → Whisper/Gemini → same text path; photo of a receipt → finance entry |
+| 8 | 🟡 A handler crash in Telegram only prints to the log | You get no answer and don't know it failed | Reply "something went wrong, saved nothing" + error id |
+| 9 | 🟡 No health signal | Bot down or all providers rate-limited goes unnoticed | Daily heartbeat / `/status` command: uptime, providers resting, last scheduler run, DB size, last backup |
+| 10 | 🟡 Free tiers: Groq 8K tokens/min, Gemini daily caps | 429s, slower fallbacks | Shorter prompts / smaller tool lists per message, or one paid key |
+| 11 | 🟡 Local (Ollama) path has no `recall` and no loop; Gemini direct path is single-shot | Offline and fallback answers weaker, behave differently | One agent loop for every provider |
+| 12 | 🟡 Logs never rotate; `[telegram] poll error` repeats every 5 s when offline | Log noise, growing file | `RotatingFileHandler`, back-off on poll errors |
+| 13 | 🟡 Two `.env` files (`linda/.env` holds an extra secret and is not loaded anywhere) | Confusing; stale secret on disk | Merge into the root `.env`, delete `linda/.env` |
+| 14 | 🟡 Not re-checked since November: same name overwrites a birthday; Whisper echo on speakers; Uzbek quality on small models | | Re-test; keep or close |
 
 ## 5. Roadmap
 
-### P0: make it solid (this week)
-1. Confirm every patch is applied: `python -m py_compile` on each changed file, one `TABLE` row per tool, startup log clean.
-2. Fix Telegram delivery (problem 1).
-3. Decide on Gemini billing (problem 2); it unlocks news, weather and long Uzbek replies.
-4. Smoke test with the checklist in section 7.
+### P0: don't lose anything (this week)
+1. Scheduler in bot mode (problem 1), then install the bot as a service (problem 4).
+2. Process the Telegram backlog instead of skipping it (problem 2).
+3. Daily DB backups with rotation (problem 3).
+4. Fix `gemini-1` key name and the default `db_path` (problems 5, 6).
 
-### P1: make it smart
-1. One agent loop for every provider, including Gemini and local Ollama (tool calling plus `recall`).
-2. Web tools through a provider with browser search, so news and weather survive Gemini limits.
-3. Write the warm phrases in `i18n.py`; let the loop phrase confirmations.
-4. Whisper settings in `stt.py` and an echo plan (headphones or echo cancellation).
-5. Router and tool decision log: table `router_log` (input, route, tool, arguments, result, ms).
+### P1: more useful every day
+1. Voice notes in Telegram (problem 7): the biggest everyday win, Whisper is already local.
+2. Receipt photos → finance entries (Gemini vision reads amount, shop, date; asks before writing).
+3. `/status` health command + error replies (problems 8, 9).
+4. Weekly review with finance (`proactive.review_finance`) behind the PIN, and a monthly money summary.
+5. Inline buttons for confirmations ("Merge into row 12? ✅ / ❌"), undo and task done, instead of typed replies.
 
-### P2: make it trustworthy
-1. Permission tiers: read-only runs; reversible runs and announces; sensitive (Telegram, files, calendar edits) asks; destructive needs confirmation.
-2. Audit log table with arguments and confirmation.
-3. Evaluation set: 30 to 50 commands in English, Russian and Uzbek with expected tool; run before each change.
-4. Backups of `linda.db` with rotation; secrets into the macOS Keychain.
+### P2: smarter and cheaper
+1. One agent loop for every provider, incl. Gemini direct and Ollama (problem 11).
+2. Per-message tool selection to stay under Groq's token limit (problem 10).
+3. Evaluation set: 30-50 real messages (EN/RU/UZ) with the expected tool, run before each change.
+4. A single `tests/run_all.py` + a git pre-commit hook that runs it.
 
-### P3: make it always there
-1. Wake-word daemon (openWakeWord) started by `launchd`.
-2. Semantic memory with `sqlite-vec`; "forget that" and "what do you know about X" voice commands.
-3. Plugin-style tools: one file per skill with schema, tier and handler.
-4. Menu-bar app, quiet hours, proactive briefings.
+### P3: always there
+1. Wake-word daemon for voice; menu-bar app; quiet hours.
+2. Secrets into the macOS Keychain.
+3. Plugin-style skills: one file per skill with schema, tier and handler.
 
 ## 6. Rules for working on Linda
 
-- Records live in the database, prose lives in markdown; never keep one fact in two places without sync.
-- Reads go through `recall`; writes go through a domain tool that enforces safety in code (duplicates, valid dates, real ranges).
+- Records live in the database, prose in Markdown; never keep one fact in two places without sync.
+- Reads go through `recall` / `query_data`; writes go through a domain tool that enforces safety in code.
 - Every write tool is idempotent: saying it twice must not save twice.
 - No per-topic rules in the prompt. If the model errs, fix the tool, the data or the context.
-- A new skill is: one `TABLE` row, one handler, add to `CORE` if it works offline of Gemini.
+- A new skill: one row in `linda/tools/registry.py` (`TABLE`), one handler, a tier in `linda/safety.py`, `CORE` if it works without Gemini.
 - Never say "done" unless the action succeeded; tools return a status.
-- Test every change on all three languages.
+- Tests use temporary databases: always set `cfg["db_path"]` and `cfg["data_dir"]` to a temp folder.
+- Run all test suites before committing; test changes in all three languages.
 
-## 7. Smoke test
+## 7. Changelog
 
-| Say | Expect in the log |
-|---|---|
-| "When is Yusufbek's birthday?" | `step 0 ... recall(birthdays)`, then a spoken date |
-| "Yusufbek is 2 October" | `recall`, `add_birthday`, "Updated: ..." and `birthdays.md` rewritten |
-| "Add a task: call the bank today at 15:00" | one `task_add` with `time`; repeat gets "already on your list" |
-| "I finished the rec system task" | `recall(tasks)`, then `task_done` with an id |
-| "I practiced piano 30 minutes yesterday" | `practice_log` with `minutes: 30` and `[practice] backdated` |
-| "What did I improve today?" | answer from the progress log |
-| "Play The Nights by Avicii" | `music` result; plays, or says it only opened the search |
-| "Send me the birthday list on Telegram" | `[telegram] send(... chars) -> ...` and a message on the phone |
-| Silence for a minute | `[ears] ignored ...` lines, no model calls |
-
-## 8. Files not yet reviewed
-
-`store.py`, `memory_files.py`, `docs.py`, `stt.py`, `audio.py`, `telegram.py`, `i18n.py`, `planner.py`, `web.py`, `scheduler.py`, `gemini.py` (latest), `system.py`, `tests/`. Several patches (songs columns, practice table, birthday fields) were written without seeing them and should be checked against the real code.
-
-## 9. Config and keys
-
-```yaml
-providers:    # tried in order
-  - {name: groq,     model: openai/gpt-oss-120b}
-  - {name: groq-20b, model: openai/gpt-oss-20b}
-  - {name: mistral,  model: mistral-small-latest}   # confirm the name in the console
-brain: {history_turns: 6, providers_first: true}
-gemini: {timeout_s: 15}      # never below 10
-local: {model: qwen3:8b, skip_offline_explain: true}
-audio: {vad_aggressiveness: 3, conversation_window_s: 12}
-```
-
-`.env`: `GEMINI_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, Telegram token and chat id, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`.
-
-Spotify note: since the 2026 changes, development-mode apps need the owner to hold Premium, are limited to five users, and search returns at most 10 items. Search with app-only keys is unconfirmed; the fallback opens the search page.
-
-## 10. Changelog
-
-- **2026-11-06**: provider fallback chain; router guard; tasks, birthdays, songs, practice and progress log reworked; Spotify play; new UI; noise filter; memory consolidation; `recall` and agent loop.
+- **2026-12-12**: chess coach (`linda/skills/chess_coach.py`, `tests/chess_coach_test.py`); Telegram can now receive files (.pgn) and send photos. Later: speed filter, incremental sync, parallel analysis, fast/slow moves, weekly card, plain-word search, 5 new puzzles a day; the bot runs the scheduler by default.
+- **2026-12-12** (review): re-analysis keeps puzzle ids; daily chess job never waits for a running sync; long chess lists fit one Telegram message; scheduled jobs in bot mode send what they would say to Telegram (the evening check-in was silent but swallowed the next message); coach's notes cached per set of games; 'help' no longer gives a puzzle hint; 'no new games' is one line.
+- **2026-12-12**: all 7 test suites green again (stale expectations updated after the tier and guard changes);
+  fixes: "... and send it" now sends after a confirmation, "send that" works in the fallback path, "done" after a
+  practice plan only counts as the very next message; STT drops YouTube-outro hallucinations; `requirements.txt` rebuilt;
+  `telegram_setup.py` restored; `check_setup.py` file list matches the package layout.
+- **2026-12-05 to 12-11**: MCP server for Dictator; finance reads the sheets, LLM reads what keywords miss; clients steps.
+- **2026-11-21 to 11-24**: package restructure (voice/memory/skills/business/channels); proactive messages; smart home;
+  second brain; finance moved to `~/LindaData/linda.db`.
+- **2026-11-06**: provider fallback chain; router guard; tasks, birthdays, songs, practice reworked; new UI; memory consolidation.

@@ -182,6 +182,7 @@ class Agent(ChessMixin, CalendarMixin, MacMixin, MessagingMixin, ConversationMix
                 return self._finish_review(text)
             if self.log_pending(text):
                 return
+            self.pending_plan = None          # "done" counts as the plan's practice only as the very next command
             it = self.router.route(text)
             print(f"[intent] {it.model_dump(exclude_defaults=True)}")
             if not safety.request_is_supported(it.intent, text):
@@ -200,13 +201,16 @@ class Agent(ChessMixin, CalendarMixin, MacMixin, MessagingMixin, ConversationMix
                 print(f"[router] {it.intent} missing {gaps} -> chat")
                 it = Intent(intent="chat")
             args = it.model_dump(exclude_defaults=True)
-            callback = lambda: getattr(self, "do_" + it.intent, self.do_chat)(it, text)
+            def callback():
+                getattr(self, "do_" + it.intent, self.do_chat)(it, text)
+                # inside the callback, so "... and send it" still sends after a confirmation turn
+                # (same as tools/handlers.py invoke())
+                if it.telegram and self._produced and it.intent != "telegram_send":
+                    self.send_last()
             if it.intent == "telegram_send":
                 callback()
             else:
                 self.run_action(it.intent, args, callback)
-            if it.telegram and self._produced and it.intent != "telegram_send":
-                self.send_last()
         except Exception as e:
             print("[error]", repr(e))
             self.k("error")

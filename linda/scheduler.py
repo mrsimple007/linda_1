@@ -42,7 +42,21 @@ def _run(agent, name):
     if name in PROACTIVE:                                  # Linda writes first (linda/skills/proactive.py)
         from linda.skills import proactive
         return getattr(proactive, PROACTIVE[name])(agent) is not False
-    getattr(agent, "job_" + name)()
+    job = getattr(agent, "job_" + name)
+    tg = getattr(agent, "tg", None)
+    if getattr(agent, "is_bot", False) and tg is not None:
+        # the bot has no voice: collect what the job would say and send it as one Telegram message. Without this the
+        # evening check-in was silent but still took your next message (within 15 min) as the review.
+        from linda.channels.telegram.news import muted
+        with muted(agent) as m:
+            job()
+        text = "\n".join(x for x in m.lines if str(x).strip())
+        if text:
+            tg.send_pretty(text, {"practice_reminder": "plan", "morning_briefing": "morning"}.get(name))
+        elif name == "evening_checkin":
+            agent.pending_review = 0
+        return True
+    job()
     return True
 
 
@@ -65,6 +79,19 @@ def run_due(cfg, store, agent, now, tries):
 
 
 def run_loop(cfg, store, agent):
+    """Runs the daily jobs. Only one process may do it (the bot and server.py both call this): a file lock."""
+    import fcntl
+    import pathlib
+    lock = pathlib.Path(__file__).resolve().parents[1] / "logs" / ".scheduler.lock"
+    lock.parent.mkdir(exist_ok=True)
+    fh = lock.open("w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("[scheduler] another Linda process runs the scheduler: not starting a second one")
+        return
+    run_loop.lock = fh                                       # keep it open (and locked) while the process lives
+    print("[scheduler] running")
     tries = {}
     while True:
         run_due(cfg, store, agent, datetime.datetime.now(), tries)

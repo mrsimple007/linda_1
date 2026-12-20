@@ -95,7 +95,7 @@ with TestClient(app, base_url="http://localhost:4700") as client:
             pass
     assert client.get("/").status_code == 200 and "Linda" in client.get("/").text
     assert client.get("/.env").status_code == 404 and client.get("/config.yaml").status_code == 404
-    assert client.get("/", headers={"host": "evil.com"}).status_code == 400
+    assert client.get("/", headers={"host": "evil.com"}).status_code == 404   # TunnelGuard: foreign hosts get only /alice/
     g = client.get("/api/galaxy").json()
     assert [n["label"] for n in g["nodes"]].count("piano") == 1
     print("  ok: evil origins rejected, DNS-rebinding host rejected, only ui/ public, galaxy api")
@@ -185,8 +185,11 @@ with TestClient(app, base_url="http://localhost:4700") as client:
 print("== tool table")
 decls = tools.declarations(); print("  ", len(decls), "function declarations")
 assert len(decls) == len(tools.TABLE) >= 36
-c = tools.coerce({"instrument": "Guitar", "rating": 4.0, "minutes": "20", "language": "Uzbek", "bogus": 1},
-                 tools.SPEC["practice_log"][4])
-assert c == {"action": "Guitar", "score": 4, "minutes": 20, "language": "uz"}, c
+# coerce: aliases renamed, numbers fixed, language words mapped, unknown keys dropped
+# (practice_log now has its own handler and reads raw args, so log_driving / analyze_playing carry the aliases)
+c = tools.coerce({"score": 34.0, "total": "40", "kind": "theory", "notes": "signs", "language": "Uzbek", "bogus": 1},
+                 tools.SPEC["log_driving"][4])
+assert c == {"score": 34, "total": 40, "topic": "theory", "text": "signs", "language": "uz"}, c
+assert tools.coerce({"instrument": "Guitar"}, tools.SPEC["analyze_playing"][4]) == {"action": "Guitar"}
 assert not set(tools.SEQUENTIAL) - set(tools.SPEC), "unknown tool in SEQUENTIAL"
 print("ALL OK")

@@ -2,13 +2,18 @@
 import os, pathlib, shutil, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent
-MANIFEST = """server.py main.py config.yaml requirements.txt setup_data.py check_setup.py telegram_setup.py service.py
-ui/index.html ui/style.css ui/app.js
-linda/__init__.py linda/agent.py linda/audio.py linda/audio_analysis.py linda/board.py linda/brain.py linda/calendar_skill.py
-linda/chess_game.py linda/config.py linda/docs.py linda/domains.py linda/fastpath.py linda/files.py linda/gemini.py
-linda/i18n.py linda/i18n_study.py linda/planner.py linda/quizbank.py linda/recorder.py linda/router.py linda/scheduler.py
-linda/stt.py linda/store.py linda/system.py linda/telegram.py linda/tools.py linda/tts.py linda/util.py linda/web.py
-tests/smoke.py tests/smoke_v3.py tests/test_server.py""".split()
+MANIFEST = """main.py server.py telegram_bot.py telegram_setup.py linda_mcp.py app_window.py check_setup.py
+config.yaml requirements.txt ui/index.html ui/style.css ui/app.js
+linda/__init__.py linda/agent.py linda/brain.py linda/config.py linda/domains.py linda/fastpath.py linda/files.py
+linda/gemini.py linda/i18n.py linda/providers.py linda/router.py linda/safety.py linda/scheduler.py linda/setup_data.py
+linda/store.py linda/system.py linda/util.py linda/web.py
+linda/tools/__init__.py linda/tools/registry.py linda/tools/handlers.py linda/tools/tasks.py
+linda/memory/docs.py linda/memory/memory_files.py linda/memory/recall.py
+linda/voice/audio.py linda/voice/stt.py linda/voice/tts.py
+linda/channels/telegram/telegram.py linda/channels/telegram/briefing.py linda/channels/mcp_server.py
+linda/business/finance.py linda/business/clients.py
+linda/skills/chess_game.py linda/skills/calendar_skill.py linda/skills/planner.py
+tests/test_safety.py tests/test_server.py tests/smoke.py tests/smoke_v3.py""".split()
 missing = [f for f in MANIFEST if not (ROOT / f).exists()]
 print(f"-- project files: {len(MANIFEST) - len(missing)}/{len(MANIFEST)} present --")
 for f in missing:
