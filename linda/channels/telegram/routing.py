@@ -155,6 +155,14 @@ def _on_telegram_text(agent, tg, text):
             print(f"[route] unsigned entry -> {entry[:60]!r}")
             t = entry
     is_tx = bool(TX_ENTRY.match(t)) and not phone_like(t)   # '+395000 Ali' is money, '+998 90 ...' a phone
+    if not getattr(agent, "_fin_pending", None) and not is_tx and not t.startswith("/"):
+        try:
+            from linda.skills import chess_coach
+            if chess_coach.telegram_text(agent, tg, t):      # a puzzle answer ("Nf3", "hint") or a Lichess game link
+                print(f"[route] chess coach: {t[:40]!r}")
+                return
+        except Exception as e:
+            print("[chess coach]", repr(e)[:200])
     if not getattr(agent, "_fin_pending", None) and not is_tx:   # a PIN reply must reach the finance gate first
         try:
             from linda.business import clients
@@ -211,7 +219,16 @@ def start_telegram(agent, tg):
         print("[data ask] disabled:", repr(e)[:150])
 
     tg.set_commands(COMMANDS)
-    tg.listen(lambda text: on_telegram_text(agent, tg, text))
+    tg.listen(lambda text: on_telegram_text(agent, tg, text), on_file=lambda name, fid: on_telegram_file(agent, tg, name, fid))
+
+
+def on_telegram_file(agent, tg, name, file_id):
+    """Files sent to the bot. Only .pgn (chess games) for now; anything else goes on as before (its caption)."""
+    if not name.lower().endswith(".pgn"):
+        return False
+    from linda.skills import chess_coach
+    with _typing(tg):
+        return chess_coach.telegram_file(agent, tg, name, tg.download(file_id))
 
 
 # names from the sibling modules (imported last, so mutual use works)

@@ -44,6 +44,21 @@ def _resolve_project(agent, project, new=False):
                   "Only if it is clearly a different, new project, call again with new_project=true.")
 
 
+def _squash(s):
+    return re.sub(r"[^a-z0-9]", "", str(s).lower())
+
+
+def _projects_named(agent, text):
+    """Project logs whose name appears in the text: 'SimpleQuizzer' / 'simple quizzer' -> 'simple-quizzer-bot'."""
+    pdir = agent.data_dir / "projects"
+    flat, out = _squash(text), []
+    for p in (sorted(pdir.glob("*.md")) if pdir.exists() else []):
+        core = re.sub(r"-(bot|project|app)$", "", p.stem)
+        if p.stem != "general" and len(_squash(core)) >= 6 and _squash(core) in flat:
+            out.append(p.stem)
+    return out
+
+
 def _log_progress(agent, a, text):
     project, entry = str(a.get("project") or "General").strip(), str(a.get("text") or "").strip()
     if not entry:
@@ -59,6 +74,12 @@ def _log_progress(agent, a, text):
             "If it matches an open task by meaning, call task_done with that id and nothing else. "
             "If it matches a task already finished today, do not call anything: tell the user it is already done. "
             "Only if nothing matches, call log_progress again with no_matching_task=true.")
+    named = _projects_named(agent, entry) if project.lower() in ("general", "") else []
+    if len(named) == 1:
+        project = named[0]                               # "Improved SimpleQuizzer" is the simple-quizzer-bot log
+    elif len(named) > 1 and _can_retry(agent):
+        return agent.say(f"error: this sentence is about several projects ({', '.join(named)}). Call log_progress "
+                         "once per project, each with that project's own part of the work.")
     p, err = _resolve_project(agent, project, bool(a.get("new_project")))
     if err:
         return agent.say(err)
@@ -67,8 +88,10 @@ def _log_progress(agent, a, text):
         p.write_text(f"# {project}: progress log\n\n", encoding="utf-8")
     if entry.lower() in p.read_text(encoding="utf-8", errors="ignore").lower():
         return agent.say("That is already in the log.")
+    from linda.tools.handlers import _resolve_day
+    day = _resolve_day(a.get("date")) or str(datetime.date.today())
     with p.open("a", encoding="utf-8") as f:
-        f.write(f"- {datetime.date.today()} · {entry}\n")
+        f.write(f"- {day} · {entry}\n")
     if agent.docs:
         def _idx():
             try:

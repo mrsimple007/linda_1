@@ -165,7 +165,8 @@ def _converse(agent, tg, text, in_window):
     if GREET_WORDS.search(text):
         tg.send(reply)                                       # plain text: easy to forward
     else:
-        tg.send_styled(S[_lang(agent)]["hint_title"], [("", changes)] if changes else [],
+        spaced = [x for i, c in enumerate(changes) for x in (([""] if i else []) + [c])]   # a blank line between items
+        tg.send_styled(S[_lang(agent)]["hint_title"], [("", spaced)] if changes else [],
                        icon="💬", intro=reply)
     return True
 

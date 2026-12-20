@@ -5,7 +5,8 @@ import datetime, time
 JOB_ACTIONS = {"morning": "morning_briefing", "practice": "practice_reminder",
                "evening": "evening_checkin", "birthdays": "birthdays",
                "telegram_morning": "telegram_morning", "reminders": "reminders",
-               "client_followups": "client_followups", "weekly_review": "weekly_review"}
+               "client_followups": "client_followups", "weekly_review": "weekly_review",
+               "chess_coach": "chess_coach"}
 PROACTIVE = {"reminders": "send_reminders", "client_followups": "send_followups", "weekly_review": "send_weekly_review"}
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MAX_TRIES = 5          # telegram_morning: attempts per day (e.g. no internet right after the Mac wakes up)
@@ -35,6 +36,9 @@ def _run(agent, name):
             print("[scheduler] telegram_morning: Telegram is not configured")
             return True
         return briefing.send_morning(agent, tg) is not False
+    if name == "chess_coach":                              # sync new games quietly, send one due puzzle
+        from linda.skills import chess_coach
+        return chess_coach.daily(agent) is not False
     if name in PROACTIVE:                                  # Linda writes first (linda/skills/proactive.py)
         from linda.skills import proactive
         return getattr(proactive, PROACTIVE[name])(agent) is not False

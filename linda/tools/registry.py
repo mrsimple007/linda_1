@@ -78,10 +78,24 @@ TABLE = [
       "instrument": (S, "piano or guitar, if said")}, ["name", "status"], {}),
     ("song_suggest", "Suggestions about the user's music: what to practice now, what to learn next from their want-to-learn list, or new pieces that fit what they have learned. Returns their songs grouped by status; then YOU give the advice.",
      {"focus": (S, "practice, next or new_ideas")}, [], {}),
+    ("chess_coach", "Coaching from the user's OWN chess games (Lichess or PGN files), not playing a game: "
+     "action=report returns their weaknesses, mistakes by phase/theme, openings and trend (then YOU explain them and "
+     "suggest a plan); action=search finds their own games or mistakes ('my losses in the Caro-Kann', 'my worst "
+     "endgame mistakes', 'games vs X this month'); action=week compares this week with last; action=sync imports "
+     "and analyses new games; action=puzzle sends a training puzzle from their own mistakes to Telegram; "
+     "action=set_user saves their Lichess username.",
+     {"action": (S, "report, search, week, sync, puzzle or set_user"),
+      "query": (S, "for search: the user's question in their words"),
+      "outcome": (S, "for search: win, loss or draw, if said"), "opening": (S, "for search: opening name, if said"),
+      "phase": (S, "for search: opening, middlegame or endgame, if said"),
+      "opponent": (S, "for search: opponent's name, if said"), "days": (S, "for search: only the last N days"),
+      "username": (S, "Lichess username, only for set_user")},
+     ["action"], {}),
     ("music", "Control Spotify. action=play with query plays that specific song or artist (e.g. query 'The Nights Avicii'); action=play without query resumes; also pause, next, previous. ONLY when the user explicitly asks for music.",
      {"action": (S, "play, pause, next or previous"), "query": (S, "song and artist to play")}, ["action"], {"query": "text"}),
-    ("journal_add", "Personal diary only: feelings, thoughts, reflections. NOT for work done or things improved (use task_done or log_progress).",
-     {"text": (S, "the entry")}, ["text"], {}),
+    ("journal_add", "Personal diary only: feelings, thoughts, reflections. NOT for work done or things improved (use task_done or log_progress). "
+     "date is the real YYYY-MM-DD when it happened on an earlier day ('yesterday' = yesterday's actual date).",
+     {"text": (S, "the entry"), "date": (S, "YYYY-MM-DD if it was not today")}, ["text"], {}),
     ("search_notes", "Search the user's OWN notes, papers, project docs and journal.",
      {"query": (S, "the question"), "source": (S, "notes, papers, projects or journal if said")}, ["query"],
      {"query": "text", "source": "topic"}),
@@ -99,9 +113,13 @@ TABLE = [
     ("remove_note", "Delete an outdated or wrong line from profile, goals, ideas or decisions.",
      {"file": (S, "profile, goals, ideas or decisions"), "text": (S, "words from the line to delete")}, ["file", "text"], {}),
     ("log_progress", "Record finished work that matches NO open task (if one matches, use task_done). Use the exact name "
-     "of the ongoing project it belongs to by meaning; new_project=true only for clearly new work. One sentence in English.",
+     "of the ongoing project it belongs to by meaning (a product named in the message, like SimpleQuizzer, IS that "
+     "project); new_project=true only for clearly new work. ONE call per project: work on two projects = two calls, "
+     "each with its own project and sentence, never one combined line in General. One sentence in English. "
+     "date = the real YYYY-MM-DD when the work was done on an earlier day ('yesterday'); 'yesterday and today' = today.",
      {"project": (S, "exact name of an ongoing project, or the new project's name"),
       "text": (S, "what was done and what is now possible"),
+      "date": (S, "YYYY-MM-DD if the work was done on an earlier day"),
       "new_project": (B, "true only if this is a new project not in the ongoing list"),
       "no_matching_task": (B, "true only after you checked the open tasks and none matches")}, ["project", "text"], {}),
     ("practice_log", "Log a practice session the user ALREADY DID (past tense: 'I practiced', 'I played'). "

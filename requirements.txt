@@ -12,7 +12,7 @@ numpy
 librosa
 pyyaml
 python-dotenv
-python-chess
+chess>=1.11                  # python-chess (the "python-chess" name is only a shim for this one)
 python-docx
 pypdf
 requests

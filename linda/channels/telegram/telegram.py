@@ -152,6 +152,28 @@ class Telegram:
                               files={"document": f}, timeout=60)
         r.raise_for_status()
 
+    def send_photo(self, photo, caption=""):
+        """photo: an https URL (Telegram fetches it) or a local path. Caption in HTML. -> True if sent."""
+        data = {"chat_id": self.chat_id, "caption": caption[:1024], "parse_mode": "HTML"}
+        if str(photo).startswith(("http://", "https://")):
+            r = requests.post(self._url("sendPhoto"), data={**data, "photo": photo}, timeout=30)
+        else:
+            with open(photo, "rb") as f:
+                r = requests.post(self._url("sendPhoto"), data=data, files={"photo": f}, timeout=60)
+        if not r.ok:
+            print("[telegram] photo failed:", r.status_code, r.text[:150])
+            return False
+        return True
+
+    def download(self, file_id):
+        """A file you sent to the bot -> bytes (Bot API limit: 20 MB)."""
+        r = requests.get(self._url("getFile"), params={"file_id": file_id}, timeout=20)
+        r.raise_for_status()
+        path = r.json()["result"]["file_path"]
+        f = requests.get(f"{self.api}/file/bot{self.token}/{path}", timeout=60)
+        f.raise_for_status()
+        return f.content
+
     # ---- styled ---------------------------------------------------------
     def send_html(self, body, plain=None):
         if not body or not body.strip():
@@ -244,8 +266,9 @@ class Telegram:
             t.start()
 
     # ---- incoming -------------------------------------------------------
-    def listen(self, on_text):
-        """Long-poll in a daemon thread. Only text from your own chat id reaches on_text(text)."""
+    def listen(self, on_text, on_file=None):
+        """Long-poll in a daemon thread. Only messages from your own chat id get through: text (or a file's caption)
+        to on_text(text); a document to on_file(name, file_id) first, if given (True = handled, caption ignored)."""
         def skip_backlog():
             try:
                 r = requests.get(self._url("getUpdates"), params={"offset": -1, "timeout": 0}, timeout=15).json()
@@ -267,6 +290,13 @@ class Telegram:
                         m = u.get("message") or {}
                         if str((m.get("chat") or {}).get("id")) != str(self.chat_id):
                             continue
+                        doc = m.get("document") or {}
+                        if doc and on_file:
+                            try:
+                                if on_file(doc.get("file_name") or "", doc.get("file_id")):
+                                    continue
+                            except Exception as e:
+                                print("[telegram] file handler failed:", repr(e)[:150])
                         text = (m.get("text") or m.get("caption") or "").strip()   # caption: text sent with a file
                         if text:
                             self.last_message_id = m.get("message_id")

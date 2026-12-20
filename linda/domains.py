@@ -229,11 +229,14 @@ class TaskMixin:
 class DocsMixin:
     """Journal + semantic search over notes / papers / projects / journal."""
 
-    def _journal_append(self, text):
-        p = self.data_dir / "journal" / f"{datetime.date.today()}.md"
+    def _journal_append(self, text, day=None):
+        """day: 'YYYY-MM-DD' for something that happened earlier (goes into that day's file), None = today."""
+        day = day or str(datetime.date.today())
+        p = self.data_dir / "journal" / f"{day}.md"
         p.parent.mkdir(parents=True, exist_ok=True)
+        stamp = f"{datetime.datetime.now():%H:%M}" if day == str(datetime.date.today()) else "(added later)"
         with p.open("a", encoding="utf-8") as f:
-            f.write(f"- {datetime.date.today()} {datetime.datetime.now():%H:%M} {text}\n")
+            f.write(f"- {day} {stamp} {text}\n")
         if self.docs:
             threading.Thread(target=self._safe_index, args=(p,), daemon=True).start()
 

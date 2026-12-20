@@ -169,7 +169,8 @@ def where_saved(agent, name, args):
             p = find(agent, args.get("topic") or "", loose=False)
             return rel(agent, p) if p else ""
         if name == "journal_add":
-            return rel(agent, d / "journal" / f"{today}.md")
+            from linda.tools.handlers import _resolve_day
+            return rel(agent, d / "journal" / f"{_resolve_day(args.get('date')) or today}.md")
         if name == "remember":
             return "linda.db, quick notes (see /notes)"
         if name in ("practice_log", "song_add"):

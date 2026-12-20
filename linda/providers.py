@@ -9,7 +9,7 @@ CORE = {"task_add", "task_done", "timer", "plan", "stats", "practice_log", "song
         "time", "battery", "volume", "music", "mac", "open_app", "chess", "quiz", "remember",
         "calendar_agenda", "calendar_add", "log_driving", "telegram_send", "save_reference", "read_reference", "finance_report", "query_data",
         "client_add", "client_update", "client_info", "client_list", "client_undo", "bot_stats", "smart_home",
-        "song_status", "song_suggest"}
+        "song_status", "song_suggest", "chess_coach"}
 _T = {"string": "string", "integer": "integer", "boolean": "boolean"}
 
 # sent with EVERY message; everything else only when the message is about it (keeps each call far below the
@@ -36,7 +36,8 @@ EXTRA = [
     (r"timer|remind|alarm|таймер|напомни|taymer|eslat", {"timer"}),
     (r"volume|louder|quieter|mute|screenshot|lock|громк|тише|громче|ovoz", {"volume", "mac"}),
     (r"\bopen\b|launch|открой|\boch\b", {"open_app"}),
-    (r"chess|шахмат|shaxmat", {"chess"}),
+    (r"chess|шахмат|shaxmat|lichess|puzzle|blunder|opening|endgame|middlegame|\belo\b|caro|sicilian|french "
+     r"defen|gambit|my (last |recent )?games", {"chess", "chess_coach"}),
     (r"quiz|\btest\b|квиз|тест", {"quiz", "log_driving"}),
     (r"\bplan\b|practi[cs]e|stats|progress|how am i|план|занят|mashq|reja", {"plan", "stats"}),
     (r"calendar|meeting|event|календар|встреч|uchrashuv", {"calendar_add", "calendar_agenda"}),

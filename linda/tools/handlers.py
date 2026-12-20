@@ -73,6 +73,12 @@ def _resolve_day(v):
     return str(d) if d <= today else None
 
 
+def _journal_add(agent, a, text):
+    entry = str(a.get("text") or "").strip() or text
+    agent._journal_append(entry, _resolve_day(a.get("date")))
+    agent.k("journal_saved")
+
+
 def _practice_log(agent, a, text):
     try:
         minutes = int(float(a.get("minutes") or 0))
@@ -103,6 +109,10 @@ def _practice_log(agent, a, text):
         agent.k("practice_logged_song", minutes=minutes, title=song.title, week=week)
     else:
         agent.k("practice_logged", minutes=minutes, week=week)
+    day = _resolve_day(a.get("date"))
+    if day and day != str(datetime.date.today()):
+        d = datetime.date.fromisoformat(day)
+        agent.say({"en": f"(for {d:%d.%m.%Y})", "ru": f"(за {d:%d.%m.%Y})", "uz": f"({d:%d.%m.%Y} uchun)"}[agent.lang])
 
 
 def _practice_delete(agent, a, text):
@@ -211,9 +221,10 @@ SPECIAL = {
     "save_note": _mem("save_note"), "complete_goal": _mem("complete_goal"), "remove_note": _mem("remove_note"),
     "read_note": _read_note, "birthday_lookup": birthday_lookup,
     "practice_log": _practice_log, "practice_delete": _practice_delete, "log_progress": _log_progress,
-    "task_done": _task_done, "song_add": _song_add,
+    "task_done": _task_done, "song_add": _song_add, "journal_add": _journal_add,
     "song_status": lambda ag, a, t: __import__("linda.skills.songs", fromlist=["set_status"]).set_status(ag, a, t),
     "song_suggest": lambda ag, a, t: __import__("linda.skills.songs", fromlist=["suggest"]).suggest(ag, a, t),
+    "chess_coach": lambda ag, a, t: __import__("linda.skills.chess_coach", fromlist=["tool"]).tool(ag, a, t),
     "finance_report": _finance_report,
     "bot_stats": lambda ag, a, t: _bot_stats().bot_stats(ag, a, t),
     "smart_home": lambda ag, a, t: __import__("linda.skills.smart_home", fromlist=["tool"]).tool(ag, a, t),
