@@ -57,7 +57,8 @@ ids, titles = phd.known_ids([row("PhD in X", "NTNU", "Norway", "", "https://www.
                              row("Z", "", "", "", "", "", "", "see jobbnorge.no/ledige-stillinger/stilling/314159")])
 assert ids == {("jn", "311698"), ("eu", "419721"), ("jn", "314159")}, ids
 assert "phd in x" in titles
-assert phd.short_uni("NTNU - Norwegian University of Science and Technology") != ""
+assert phd.short_uni("NTNU - Norwegian University of Science and Technology") == "NTNU"
+assert phd.short_uni("UiT The Arctic University of Norway") == "UiT"
 assert phd.short_uni("Norwegian University of Life Sciences (NMBU)") == "Uni of Life Sciences"
 assert phd.short_uni("University of Stavanger") == "Uni Stavanger" and phd.short_uni("Some Institute") == "Some Institute"
 

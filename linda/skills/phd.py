@@ -233,7 +233,10 @@ def ad(job_id):
 
 def short_uni(employer):
     e = re.sub(r"\s*\(.*?\)", "", employer).strip().lower()
-    return SHORT.get(e) or SHORT.get(e.split(",")[0]) or employer
+    for part in [e, e.split(",")[0]] + [x.strip() for x in re.split(r"\s+[-–]\s+", e)]:   # "NTNU - Norwegian ..."
+        if part in SHORT:
+            return SHORT[part]
+    return employer
 
 
 # ------------------------------------------------------------------ AI steps
