@@ -20,7 +20,7 @@ COMMANDS = [("start", "Meet Linda"), ("today", "News, today's tasks and birthday
             ("review", "Weekly review"), ("songs", "Your songs: learning, learned, want to learn"),
             ("chess", "Chess coach: your weaknesses from your own games"),
             ("puzzle", "A chess puzzle from your own mistakes"),
-            ("norway", "PhD: nearest deadlines, find positions, motivation letters"), ("topics", "Group topics: where finance, PhD and task messages go")]
+            ("norway", "PhD: nearest deadlines, find positions, motivation letters"), ("topics", "Group topics: where finance, PhD and task messages go"), ("topics_setup", "Create the missing group topics")]
 
 S = {
     "en": {"morning": "Good morning, {user}", "hello": "Hello, {user}", "intro": "Linda is here. Write me today's plans, one per line, and I'll save "

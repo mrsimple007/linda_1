@@ -185,8 +185,8 @@ CMD_TOPIC = {"norway": "phd", "phd": "phd", "tasks": "reminders", "done": "remin
 
 def _command(agent, tg, cmd, rest):
     from linda.channels.telegram.telegram import topic
-    if cmd == "topics":
-        return _topics(tg, rest)
+    if cmd in ("topics", "topics_setup"):                    # the menu can't hold "/topics setup", so both work
+        return _topics(tg, "setup" if cmd == "topics_setup" else rest)
     with topic(tg, CMD_TOPIC.get(cmd)):
         return _command_in_topic(agent, tg, cmd, rest)
 

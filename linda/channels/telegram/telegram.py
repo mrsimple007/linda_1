@@ -267,6 +267,12 @@ class Telegram:
         manage topics). -> (created names, problems)."""
         if not self.group_id:
             return [], ["I don't know your group yet: write any message in it first"]
+        try:
+            chat = requests.get(self._url("getChat"), params={"chat_id": self.group_id}, timeout=15).json()["result"]
+            if not chat.get("is_forum"):
+                return [], ["Topics are off in this group: Group settings → Topics → on, then try again"]
+        except Exception as e:
+            print("[telegram] getChat failed:", repr(e)[:100])
         made, problems = [], []
         for key, (name, _) in TOPICS.items():
             if self.topic_id(key):
@@ -280,6 +286,7 @@ class Telegram:
             if not r.get("ok"):
                 problems.append(f"{name}: {r.get('description', 'failed')}")
                 if "not enough rights" in str(r.get("description", "")).lower() or "forum" in str(r.get("description", "")).lower():
+                    problems[-1] += " (give me the admin right 'Manage topics')"
                     break                                                   # same answer for every topic
                 continue
             self.learned.setdefault("names", {})[name] = r["result"]["message_thread_id"]
