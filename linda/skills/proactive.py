@@ -5,11 +5,12 @@ Run by the scheduler (config.yaml `schedule`: reminders, client_followups, weekl
 Settings (config.yaml `proactive`, all optional):
   remind_within_days: 7         list every task due within this many days (today included)
   overdue_days: 3               keep reminding about an overdue task for this many days
+  phd_days: 10                  PhD positions (sheet rows without a status) whose deadline is this close
   client_idle_days: 7           a client with no progress for this long is listed in the follow-ups
   review_finance: false         add money in / out to the weekly review (finance is PIN-protected in chat)"""
 import datetime, html, pathlib, re, sqlite3, time
 
-DEFAULTS = {"remind_within_days": 7, "overdue_days": 3, "client_idle_days": 7, "review_finance": False}
+DEFAULTS = {"remind_within_days": 7, "overdue_days": 3, "phd_days": 10, "client_idle_days": 7, "review_finance": False}
 WEEK_KEY = "weekly_plans_until"        # store key: until when a reply counts as next week's plans
 WEEK_HINT = ("The user is answering the weekly review question 'what matters most next week'. Each plan they list "
              "is a NEW task (task_add, one call per plan; due only if they name a day). Never re-add an open task.")
@@ -39,8 +40,9 @@ def _when(n):
 
 
 # ---------------------------------------------------------------- 1. reminders
-def reminders(agent, today=None):
-    """-> (title, sections) or None. Tasks due within remind_within_days, overdue ones, today's / tomorrow's birthdays."""
+def reminders(agent, today=None, phd_rows=None):
+    """-> (title, sections) or None, written as things to do: overdue tasks, tasks due soon, PhD deadlines within
+    phd_days, today's / tomorrow's birthdays, and one goal and one idea to move forward (a different one each day)."""
     from linda.tools.tasks import split_deadline
     c, today = _cfg(agent), today or datetime.date.today()
     within, overdue = int(c["remind_within_days"]), int(c["overdue_days"])
@@ -55,27 +57,84 @@ def reminders(agent, today=None):
             continue
         n = (due - today).days
         at = f", until {dl:%H:%M}" if has_time else ""
-        line = f"• {_esc(title)} <i>({_when(n)}, {due:%a %d.%m}{at})</i>"
         if 0 <= n <= within:
-            soon.append((n, line))
+            soon.append((n, f"• Do: <b>{_esc(title)}</b> <i>({_when(n)}, {due:%a %d.%m}{at})</i>"))
         elif -overdue <= n < 0:
-            late.append((n, line))
+            late.append((n, f"• Finish: <b>{_esc(title)}</b> <i>({-n} day{'s' * (n != -1)} late, was due "
+                            f"{due:%a %d.%m})</i>"))
     sections = []
     if late:
-        sections.append(("⚠️ Overdue", [l for _, l in sorted(late)]))
+        sections.append(("⚠️ You are late with", [l for _, l in sorted(late)]))
     if soon:
-        sections.append(("⏰ Coming up", [l for _, l in sorted(soon)]))
+        sections.append(("⏰ You need to do", [l for _, l in sorted(soon)]))
+    phd = _phd_lines(agent, today, int(c.get("phd_days", 10)), phd_rows)
+    if phd:
+        sections.append(("🎓 Apply before the deadline", phd))
     try:
         bdays = [b for b in agent.store.upcoming(1) if b.n in (0, 1)]
     except Exception as e:
         print("[proactive birthdays]", repr(e)[:100])
         bdays = []
     if bdays:
-        lines = [f"🎂 <b>{_esc(b.name)}</b>" + (f" ({_esc(b.relation)})" if getattr(b, "relation", "") else "")
-                 + f" · {'today' if b.n == 0 else 'tomorrow'}" for b in bdays]
+        lines = [f"🎂 Congratulate <b>{_esc(b.name)}</b>" + (f" ({_esc(b.relation)})" if getattr(b, "relation", "") else "")
+                 + f" {'today' if b.n == 0 else 'tomorrow'}" for b in bdays]
         lines.append("<i>Write «greeting for NAME» and I'll draft one.</i>")
         sections.append(("Birthdays", lines))
-    return ("Reminders", sections) if sections else None
+    if not sections:
+        return None                                    # nothing due: no daily message just for a goal or an idea
+    nudge = []
+    g = _pick(_headings(agent, "goals"), today)
+    if g:
+        nudge.append(f"🎯 Take one step on your goal: <b>{_esc(g)}</b>")
+    i = _pick(_headings(agent, "ideas"), today)
+    if i:
+        nudge.append(f"💡 Spend 10 minutes on the idea: <b>{_esc(i)}</b>")
+    if nudge:
+        sections.append(("Also today", nudge))
+    return "You need to do this", sections
+
+
+ACTIVE = re.compile(r"status:\**\s*(in_progress|ongoing|exploring|planned|not_started)", re.I)
+
+
+def _headings(agent, which):
+    """Active entries of notes/root_goals.md or root_ideas.md: '### Title' (or '## 3. Piano') with an active
+    Status line under it."""
+    import pathlib
+    f = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser() / "notes" / f"root_{which}.md"
+    try:
+        text = f.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    out, head = [], None
+    for line in text.splitlines():
+        m = re.match(r"^#{2,3}\s+(?:\d+\.\s*)?(.+?)\s*$", line)
+        if m:
+            head = m[1]
+            continue
+        if head and ACTIVE.search(line):
+            out.append(head)
+            head = None
+    return list(dict.fromkeys(out))
+
+
+def _pick(items, today):
+    return items[today.toordinal() % len(items)] if items else None
+
+
+def _phd_lines(agent, today, days, rows=None):
+    """Open PhD positions (no status yet) whose deadline is within `days`."""
+    try:
+        from linda.skills import phd
+        if rows is None and not (agent.cfg.get("phd") or {}).get("spreadsheet_id"):
+            return []
+        items = [x for x in phd.deadlines(agent.cfg, n=50, today=today, rows=rows) if (x["date"] - today).days <= days]
+    except Exception as e:
+        print("[proactive phd]", repr(e)[:120])
+        return []
+    return [f"• Apply: <b>{_esc(x['title'][:80])}</b> | {_esc(x['uni'])} <i>({phd.when(x['date'], today)}, "
+            f"{x['date']:%d %b})</i> " + (f'<a href="{_esc(x["link"])}">link</a>' if x["link"] else "")
+            + f" <i>row {x['row']}</i>" for x in items]
 
 
 # ---------------------------------------------------------------- 2. client follow-ups
@@ -267,9 +326,9 @@ def send_reminders(agent, tg=None, quiet=True):
     if tg is None:
         return True
     if card:
-        tg.send_styled(card[0], card[1], icon="⏰")
+        tg.send_styled(card[0], card[1], icon="📌")
     elif not quiet:
-        tg.send_styled("Reminders", icon="⏰", intro="Nothing due soon and nothing overdue.")
+        tg.send_styled("Reminders", icon="📌", intro="Nothing due soon, nothing overdue, no PhD deadline close.")
     return True
 
 

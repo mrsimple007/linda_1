@@ -24,12 +24,49 @@ import requests
 
 _where = threading.local()        # .topics: stack of topic names; .origin: (chat id, thread id) of the message handled
 
-# topic key -> words that a topic's name may contain (any language Linda's user writes in)
-TOPIC_WORDS = {"finance": ("financ", "money", "moliya", "pul", "финанс", "деньг"),
-               "phd": ("phd", "norway", "academ", "applica", "doktor", "аспиран"),
-               "tasks": ("task", "todo", "to-do", "vazifa", "ish", "задач", "дела"),
-               "clients": ("client", "mijoz", "клиент"),
-               "chess": ("chess", "shaxmat", "шахмат")}
+# topic key -> (name Linda gives it when it creates the topic, words a topic's name may contain, in any language)
+TOPICS = {
+    "reminders": ("Reminders", ("remind", "eslat", "напомин", "task", "todo", "vazifa", "задач")),
+    "finance": ("Finance", ("financ", "money", "moliya", "pul", "финанс", "деньг")),
+    "phd": ("PhD", ("phd", "norway", "academ", "doktor", "аспиран")),
+    "projects": ("Projects", ("project", "loyiha", "проект")),
+    "clients": ("Clients", ("client", "mijoz", "клиент")),
+    "ideas": ("Ideas", ("idea", "g'oya", "goya", "иде")),
+    "goals": ("Goals", ("goal", "maqsad", "цел")),
+    "music": ("Piano/Guitar", ("piano", "guitar", "music", "musiqa", "пианин", "гитар", "музык")),
+    "chess": ("Chess", ("chess", "shaxmat", "шахмат")),
+    "notes": ("Notes", ("note", "qayd", "замет")),            # everything that fits no other topic
+}
+TOPIC_WORDS = {k: v[1] for k, v in TOPICS.items()}
+ALIAS = {"tasks": "reminders", "practice": "music"}           # older names used in the code
+DEFAULT_TOPIC = "notes"
+
+# what was saved -> topic. Kinds are filing types (idea, task...) or tool names (task_add, save_note...)
+KIND_TOPIC = {"idea": "ideas", "goal": "goals", "task": "reminders", "task_add": "reminders", "task_done": "reminders",
+              "done": "reminders", "progress": "projects", "log_progress": "projects", "practice_log": "music",
+              "finance_entry": "finance", "client_add": "clients", "journal": "notes", "journal_add": "notes",
+              "note": "notes", "remember": "notes", "profile": "notes", "save_reference": "notes"}
+PHD_WORDS = re.compile(r"phd|norway|doktor|motivation letter", re.I)
+
+
+def item_topic(kind, args=None):
+    """One saved item -> topic key. save_note goes by its file; a task with a project goes to Projects (PhD ones
+    to PhD)."""
+    args = args or {}
+    if kind == "save_note":
+        return {"ideas": "ideas", "goals": "goals"}.get(str(args.get("file", "")).lower(), "notes")
+    project = str(args.get("project") or "")
+    if kind in ("task", "task_add") and project and project.lower() not in ("general", "none"):
+        return "phd" if PHD_WORDS.search(project) else "projects"
+    if kind in ("task", "task_add", "note", "remember") and PHD_WORDS.search(str(args.get("title") or args.get("text") or "")):
+        return "phd"
+    return KIND_TOPIC.get(kind, "notes")
+
+
+def items_topic(pairs):
+    """[(kind, args)] -> the topic most of them belong to (ties: the first item's)."""
+    keys = [item_topic(k, a) for k, a in pairs]
+    return max(keys, key=lambda k: (keys.count(k), -keys.index(k))) if keys else None
 
 
 @contextlib.contextmanager
@@ -198,7 +235,8 @@ class Telegram:
         return self.fixed.get("group") or self.learned.get("group")
 
     def topic_id(self, key):
-        """Thread id for 'finance' / 'phd' / 'tasks'...: from config, else a learned topic whose name matches."""
+        """Thread id for 'finance' / 'phd' / 'reminders'...: from config, else a learned topic whose name matches."""
+        key = ALIAS.get(key, key)
         if not key:
             return None
         fixed = (self.fixed.get("topics") or {}).get(key)
@@ -221,7 +259,34 @@ class Telegram:
         o = getattr(_where, "origin", None)
         if o:
             return {"chat_id": o[0], **({"message_thread_id": o[1]} if o[1] else {})}
-        return {"chat_id": g or self.chat_id}
+        tid = self.topic_id(DEFAULT_TOPIC) if g else None                   # nothing else fits: Notes
+        return {"chat_id": g, "message_thread_id": tid} if tid else {"chat_id": g or self.chat_id}
+
+    def create_topics(self):
+        """Creates the topics from TOPICS that the group does not have yet (the bot must be an admin allowed to
+        manage topics). -> (created names, problems)."""
+        if not self.group_id:
+            return [], ["I don't know your group yet: write any message in it first"]
+        made, problems = [], []
+        for key, (name, _) in TOPICS.items():
+            if self.topic_id(key):
+                continue
+            try:
+                r = requests.post(self._url("createForumTopic"), data={"chat_id": self.group_id, "name": name},
+                                  timeout=15).json()
+            except Exception as e:
+                problems.append(f"{name}: {repr(e)[:80]}")
+                continue
+            if not r.get("ok"):
+                problems.append(f"{name}: {r.get('description', 'failed')}")
+                if "not enough rights" in str(r.get("description", "")).lower() or "forum" in str(r.get("description", "")).lower():
+                    break                                                   # same answer for every topic
+                continue
+            self.learned.setdefault("names", {})[name] = r["result"]["message_thread_id"]
+            made.append(name)
+        if made:
+            self._save_learned()
+        return made, problems
 
     def _save_learned(self):
         if not self.topics_file:

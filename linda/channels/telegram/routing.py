@@ -176,8 +176,7 @@ def _on_text(agent, tg, text, money, topic):
     which = digest.undo_command(t)
     if which is not None and getattr(agent, "_digest", None):    # "undo 3" / "undo all" after a long message
         print(f"[route] digest undo {which}")
-        with topic(tg, "tasks"):
-            return tg.send_styled("Undo", icon="↩️", intro="\n".join(digest.undo(agent, which)))
+        return tg.send_styled("Undo", icon="↩️", intro="\n".join(digest.undo(agent, which)))
     if not getattr(agent, "_fin_pending", None):
         try:
             from linda.skills import phd
@@ -187,9 +186,7 @@ def _on_text(agent, tg, text, money, topic):
             print("[phd]", repr(e)[:200])
     if not getattr(agent, "_fin_pending", None) and digest.is_long(t) and not TX_ENTRY.match(t):
         from linda.business import clients
-        with topic(tg, "tasks"):
-            done = not clients.looks_like_client(t) and digest.handle(agent, tg, t)   # pasted client cards keep their path
-        if done:
+        if not clients.looks_like_client(t) and digest.handle(agent, tg, t):   # pasted client cards keep their path
             print(f"[route] long message -> digest ({len(t)} chars)")
             return
     fin = getattr(agent, "finance", None)

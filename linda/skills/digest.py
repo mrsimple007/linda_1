@@ -447,9 +447,12 @@ def handle(agent, tg, text) -> bool:
     footer = "Reply undo 3 (or undo 2 5, undo all) to take items back."
     if held:
         footer = f"Company entries ({len(held)}) wait: reply yes to write them, no to drop them.\n" + footer
-    tg.send_styled("Read your message", [(f"Saved {sum(1 for it in p['items'] if it.get('ok'))} "
-                                           f"of {len(p['items'])}", lines)] if lines else [],
-                   footer=footer, icon="🧾", intro=answer or ("Nothing to answer." if not lines else ""))
+    from linda.channels.telegram.telegram import items_topic, topic
+    saved = [(it["tool"], it.get("args") or {}) for it in p["items"] if it.get("ok")]
+    with topic(tg, items_topic(saved or [(it["tool"], it.get("args") or {}) for it in p["items"]])):
+        tg.send_styled("Read your message", [(f"Saved {sum(1 for it in p['items'] if it.get('ok'))} "
+                                               f"of {len(p['items'])}", lines)] if lines else [],
+                       footer=footer, icon="🧾", intro=answer or ("Nothing to answer." if not lines else ""))
     try:
         from linda.memory import history
         history.log_turn(agent.cfg, text, getattr(agent, "lang", "en"), [it["tool"] for it in p["items"]],

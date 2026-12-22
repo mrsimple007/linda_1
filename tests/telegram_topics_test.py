@@ -96,4 +96,27 @@ with T.topic(tg, "tasks"):
     tg.send_status("working")
     tg.typing()
 assert all(d["chat_id"] == GROUP and d["message_thread_id"] == 11 for _, d in sent), sent
+# ---- the user's 10 topics: names match, Notes is the default, saved items pick their topic
+tg4 = T.Telegram("tok", OWNER, topics_file=str(pathlib.Path(tmp) / "t4.json"))
+tg4.learned = {"group": GROUP, "names": {n: i for i, n in enumerate(
+    ["Chess", "Ideas", "Projects", "Clients", "PhD", "Finance", "Piano/Guitar", "Notes", "Goals", "Reminders"], 2)}}
+want = {"chess": 2, "ideas": 3, "projects": 4, "clients": 5, "phd": 6, "finance": 7, "music": 8, "notes": 9,
+        "goals": 10, "reminders": 11, "tasks": 11, "practice": 8}
+assert {k: tg4.topic_id(k) for k in want} == want, {k: tg4.topic_id(k) for k in want}
+T._where.origin = None
+assert tg4._dest() == {"chat_id": GROUP, "message_thread_id": 9}                 # nothing fits: Notes
+T._where.origin = (GROUP, 4)
+assert tg4._dest() == {"chat_id": GROUP, "message_thread_id": 4}                 # a reply stays where you wrote
+T._where.origin = None
+I = T.item_topic
+assert I("idea") == "ideas" and I("goal") == "goals" and I("journal") == "notes" and I("note") == "notes"
+assert I("save_note", {"file": "ideas"}) == "ideas" and I("save_note", {"file": "profile"}) == "notes"
+assert I("task_add", {"title": "Call Aziz"}) == "reminders"
+assert I("task_add", {"title": "Post a reel", "project": "SimpleQuizzer"}) == "projects"
+assert I("task", {"text": "Prep phds for Norway", "project": ""}) == "phd"
+assert I("log_progress", {"project": "SimpleSlides"}) == "projects" and I("finance_entry") == "finance"
+assert I("practice_log") == "music" and I("something_new") == "notes"
+assert T.items_topic([("task_add", {}), ("save_note", {"file": "ideas"}), ("save_note", {"file": "ideas"})]) == "ideas"
+assert T.items_topic([("idea", {}), ("goal", {})]) == "ideas" and T.items_topic([]) is None
+
 print("all telegram topic tests passed")

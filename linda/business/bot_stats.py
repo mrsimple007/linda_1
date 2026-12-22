@@ -429,6 +429,12 @@ def _refinement(agent, text):
 
 
 def telegram_text(agent, tg, text):
+    from linda.channels.telegram.telegram import topic
+    with topic(tg, "projects"):
+        return _telegram_text(agent, tg, text)
+
+
+def _telegram_text(agent, tg, text):
     ref = _refinement(agent, text)
     if ref:
         question, bot = ref

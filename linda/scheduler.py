@@ -28,8 +28,9 @@ def due_jobs(jobs, store, now):
         yield j
 
 
-JOB_TOPIC = {"reminders": "tasks", "weekly_review": "tasks", "evening_checkin": "tasks", "practice_reminder": "tasks",
-             "client_followups": "clients", "chess_coach": "chess"}     # the rest goes to the group's General topic
+JOB_TOPIC = {"reminders": "reminders", "birthdays": "reminders", "evening_checkin": "reminders",
+             "weekly_review": "goals", "practice_reminder": "music", "client_followups": "clients",
+             "chess_coach": "chess"}            # the rest (morning message, news, backup alerts) goes to Notes
 
 
 def _run(agent, name):

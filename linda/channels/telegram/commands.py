@@ -175,33 +175,41 @@ def _notes_command(agent, tg, rest):
 DIRECT = {"idea": "idea", "goal": "goal", "profile": "profile", "task": "task", "journal": "journal", "note": "note"}
 
 
-CMD_TOPIC = {"norway": "phd", "phd": "phd", "tasks": "tasks", "done": "tasks", "plan": "tasks", "plans": "tasks",
-             "task": "tasks", "reminders": "tasks", "review": "tasks", "today": "tasks", "summary": "finance",
-             "client": "clients", "clients": "clients", "client_undo": "clients", "followups": "clients",
-             "chess": "chess", "puzzle": "chess"}
+CMD_TOPIC = {"norway": "phd", "phd": "phd", "tasks": "reminders", "done": "reminders", "plan": "reminders",
+             "plans": "reminders", "task": "reminders", "reminders": "reminders", "today": "reminders",
+             "birthdays": "reminders", "review": "goals", "goal": "goals", "idea": "ideas", "note": "notes",
+             "notes": "notes", "memory": "notes", "journal": "notes", "profile": "notes", "summary": "finance",
+             "stats": "projects", "client": "clients", "clients": "clients", "client_undo": "clients",
+             "followups": "clients", "chess": "chess", "puzzle": "chess", "songs": "music"}
 
 
 def _command(agent, tg, cmd, rest):
     from linda.channels.telegram.telegram import topic
     if cmd == "topics":
-        return _topics(tg)
+        return _topics(tg, rest)
     with topic(tg, CMD_TOPIC.get(cmd)):
         return _command_in_topic(agent, tg, cmd, rest)
 
 
-def _topics(tg):
-    """Which group and topics Linda knows, and where each kind of message goes."""
-    from linda.channels.telegram.telegram import TOPIC_WORDS, esc
+def _topics(tg, rest=""):
+    """/topics: which topics Linda knows and where each kind of message goes. /topics setup: create the missing ones."""
+    from linda.channels.telegram.telegram import TOPICS, esc
     g = getattr(tg, "group_id", None)
     if not g:
-        return tg.send_styled("Topics", icon="🧵", intro="No group yet. Add me to your group (as admin, so I can read "
-                              "it), then write anything there, and one message in each topic.")
-    names = (getattr(tg, "learned", {}) or {}).get("names") or {}
-    lines = [f"• {k}: " + (f"topic {tg.topic_id(k)}" if tg.topic_id(k) else "<i>not found yet: write once in that "
-                           "topic, or name a topic like it</i>") for k in TOPIC_WORDS]
-    known = [f"• {esc(n)} ({t})" for n, t in names.items()] or ["none yet: write one message in each topic"]
-    return tg.send_styled("Topics", [("Where messages go", lines), ("Topics I have seen", known)], icon="🧵",
-                          footer="Everything else goes to General, or where you wrote.")
+        return tg.send_styled("Topics", icon="🧵", intro="No group yet. Make me an admin of your group (so I can read "
+                              "it and create topics), then write anything there.")
+    made, problems = tg.create_topics() if rest.strip().lower() in ("setup", "create") else ([], [])
+    lines = [f"• {esc(name)}: " + ("✅" if tg.topic_id(k) else "<i>missing</i>") for k, (name, _) in TOPICS.items()]
+    sections = [("Where messages go", lines)]
+    if made:
+        sections.append(("Created now", [f"• {esc(n)}" for n in made]))
+    if problems:
+        sections.append(("Could not create", [f"• {esc(p)}" for p in problems]))
+    missing = [name for k, (name, _) in TOPICS.items() if not tg.topic_id(k)]
+    foot = ("Missing ones: write /topics setup and I create them (I need the admin right to manage topics), or write "
+            "one message in a topic you made yourself. " if missing else "") + \
+        "Anything that fits no topic goes to Notes, and I answer where you wrote."
+    return tg.send_styled("Topics", sections, icon="🧵", footer=foot)
 
 
 def _command_in_topic(agent, tg, cmd, rest):

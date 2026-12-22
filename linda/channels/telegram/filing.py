@@ -221,7 +221,9 @@ def _save_items(agent, tg, items, original):
                 print(f"[telegram save {tool}]", repr(e)[:150])
                 note = "failed"
             lines.append(f"{icon} <b>{label}</b>: {esc(it['text'])}" + (f"\n   <i>{esc(note)}</i>" if note else ""))
-    return tg.send_styled(t["saved"], [("", lines)], icon="✅")
+    from linda.channels.telegram.telegram import items_topic, topic
+    with topic(tg, items_topic([(it["type"], it) for it in items])):
+        return tg.send_styled(t["saved"], [("", lines)], icon="✅")
 
 
 def _done_command(agent, tg, rest):
