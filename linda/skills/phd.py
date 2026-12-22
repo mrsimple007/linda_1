@@ -649,7 +649,6 @@ def _nav_headers():
 
 def nav_ad(uuid, headers=None):
     """One NAV ad -> {id, title, employer, deadline, link, apply, text, source}."""
-    import email.utils  # noqa: F401
     e = requests.get(f"{NAV}/api/v1/feedentry/{uuid}", headers=headers or _nav_headers(), timeout=30).json()
     a = e.get("ad_content") or {}
     due = parse_deadline(a.get("applicationDue")) or (
@@ -1305,11 +1304,9 @@ def send_letter(tg, letter):
 
 
 def _background(tg, title, job):
-    from linda.channels.telegram.telegram import only
     if not _busy.acquire(blocking=False):
-        with only("private"):
-            return tg.send_styled(title, icon="🎓", intro="I'm still on the last search or letter. Try again when "
-                                                          "it's done.")
+        print(f"[phd] {title}: still busy with the last job, not started")   # no message: you asked for none
+        return None
 
     from linda.channels.telegram.telegram import restore, snapshot, topic
     where = snapshot()                                    # written privately: the letter comes there and to PhD
@@ -1320,8 +1317,7 @@ def _background(tg, title, job):
                 job()
         except Exception as e:
             print("[phd]", repr(e)[:300])
-            with restore(where), topic(tg, "phd"), only("private"):
-                tg.send_styled(title, icon="🎓", intro=f"That didn't work: {str(e)[:300]}")
+            print(f"[phd] {title} failed (no message sent):", repr(e)[:300])
         finally:
             _busy.release()
     threading.Thread(target=work, daemon=True).start()
@@ -1355,13 +1351,9 @@ def _command(agent, tg, rest, region="norway"):
         at = int(m[1]) if m else None
         reg = REGIONS[region]
         title = f"{reg['country']}: search"
-        from linda.channels.telegram.telegram import _where, only
-        asked = getattr(_where, "origin", None) is not None      # the weekly run has no one to tell it started
 
-        def say(text):                                    # working messages: the private chat only
-            if asked:
-                with only("private"):
-                    tg.send_styled(title, icon="🔎", intro=esc(text))
+        def say(text):                                    # working messages: the log only, no chat message
+            print(f"[phd] {title}: {text}")
         say(f"Scanning {reg['sources']} for PhD positions and ML/AI jobs. Reading the ads takes a few minutes, "
             "the results go to the PhD & Jobs topic.")
 
@@ -1388,8 +1380,7 @@ def _command(agent, tg, rest, region="norway"):
             near = deadlines(agent.cfg)
             if near:
                 sections.append(("Nearest deadlines", deadline_lines(near)))
-            with only("group"):                               # the results: the PhD & Jobs topic only
-                tg.send_styled(title, sections, icon="🎓", intro=esc(intro))
+            tg.send_styled(title, sections, icon="🎓", intro=esc(intro))   # the private chat and PhD & Jobs
             if r.get("tsv"):
                 tg.send_file(str(r["tsv"]), caption=f"Insert {len(r['kept'])} rows at row {r['paste_at']}, "
                                                     f"then paste this into A{r['paste_at']}.")
@@ -1401,9 +1392,7 @@ def _command(agent, tg, rest, region="norway"):
             what = target_from_reply(agent.cfg, replied_to()) or ""
         if not what:
             return tg.send_styled("Motivation letter", icon="✍️", intro=esc(HELP))
-        from linda.channels.telegram.telegram import only
-        with only("private"):
-            tg.send_styled("Letter", icon="✍️", intro="Reading the ad and writing the letter, about two minutes.")
+        print("[phd] writing a letter for", what[:80])   # no "writing…" message: only the .docx comes
 
         def job():
             r = write_letter(agent, what)
