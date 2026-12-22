@@ -162,13 +162,20 @@ def _converse(agent, tg, text, in_window):
     _remember_turn(agent, brain, text, reply, changes)
     if getattr(agent, "card_sent", False) and not changes:
         return True                                          # the card IS the answer; skip "I'll check that for you."
-    if GREET_WORDS.search(text):
-        tg.send(reply)                                       # plain text: easy to forward
-    else:
-        spaced = [x for i, c in enumerate(changes) for x in (([""] if i else []) + [c])]   # a blank line between items
-        tg.send_styled(S[_lang(agent)]["hint_title"], [("", spaced)] if changes else [],
-                       icon="💬", intro=reply)
+    from linda.channels.telegram.telegram import items_topic, topic
+    saved = [(n, a if isinstance(a, dict) else {}) for n, a, _ in brain.tool_log if n not in READ_ONLY_TOOLS]
+    with topic(tg, items_topic(saved)):                      # practice -> Piano/Guitar, task -> Tasks...; else General
+        if GREET_WORDS.search(text):
+            tg.send(reply)                                   # plain text: easy to forward
+        else:
+            spaced = [x for i, c in enumerate(changes) for x in (([""] if i else []) + [c])]   # a blank line between items
+            tg.send_styled(S[_lang(agent)]["hint_title"], [("", spaced)] if changes else [],
+                           icon="💬", intro=reply)
     return True
+
+
+READ_ONLY_TOOLS = {"recall", "read_reference", "query_data", "finance_report", "client_info", "client_list",
+                   "bot_stats", "song_suggest", "web_answer", "chat", "plan", "stats", "birthday_lookup"}
 
 
 def _remember_turn(agent, brain, text, reply, changes):
