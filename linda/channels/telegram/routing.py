@@ -118,127 +118,235 @@ def _handle_text_locked(agent, tg, text):
 
 
 def _on_telegram_text(agent, tg, text):
-    from linda.channels.telegram.telegram import topic
-    fin = _FinanceTopic(agent, tg, topic)
-    return _on_text(agent, tg, text, fin, topic)
+    return route(agent, tg, text)
 
 
-class _FinanceTopic:
-    """Finance replies go to the Finance topic: used around every finance branch below."""
-    def __init__(self, agent, tg, topic):
-        self.tg, self.topic = tg, topic
-
-    def __enter__(self):
-        self.cm = self.topic(self.tg, "finance")
-        return self.cm.__enter__()
-
-    def __exit__(self, *a):
-        return self.cm.__exit__(*a)
+# ============================ the router ============================
+# Every message goes through HANDLERS in priority order; the first that handles it wins. A handler gets a Msg and
+# returns True when it handled the message. A few only rewrite the text (pairing "this" with what follows, an
+# unsigned amount) and return False. One failing handler is logged and skipped, never stops the others.
+# tests/router_test.py holds real messages and the handler that must catch each: run it after any change here.
+HANDLERS = []
 
 
-def _on_text(agent, tg, text, money, topic):
-    from linda.business.finance import amount_first, phone_like
-    t = amount_first(_strip_copied_sender(text.strip()))   # 'name company\n+395000' is an entry
-    pend = getattr(agent, "_pointer", None)
-    last, agent._last_msg = getattr(agent, "_last_msg", 0), time.time()
-    if pend and time.time() - pend[1] < PAIR_WINDOW and not t.startswith("/"):
-        agent._pointer = None
-        t = f"{pend[0]}\n\n{t}"                              # what the user meant + the thing itself, as ONE request
-        print(f"[route] paired with the previous message: {pend[0][:40]!r}")
-    elif (_is_pointer(t) and not getattr(agent, "_fin_pending", None)
-          and time.time() - last > 120):    # "this" right after a message means that one
-        agent._pointer = (t, time.time())
-        print(f"[route] pointer message, waiting for what it refers to: {t[:40]!r}")
-        return tg.send_styled(S[_lang(agent)]["hint_title"], icon="📎",
-                              intro="Okay, send it and I'll take care of it.")
-    fc = getattr(agent, "finance_chat", None)
-    if fc and fc.awaiting() and fc.matches(t):          # "yes" / "add" / "new" answers a finance question
-        reply = fc.handle(t)
+def handler(priority):
+    def add(fn):
+        HANDLERS.append((priority, fn.__name__, fn))
+        HANDLERS.sort(key=lambda h: h[0])
+        return fn
+    return add
+
+
+class Msg:
+    """One incoming message and what the handlers need about it."""
+    def __init__(self, agent, tg, text):
+        from linda.business.finance import amount_first
+        from linda.channels.telegram.telegram import TOPICS, replied_to, written_in
+        self.agent, self.tg = agent, tg
+        self.t = amount_first(_strip_copied_sender(text.strip()))   # 'name company\n+395000' is an entry
+        self.here, self.reply = written_in(tg), replied_to()
+        self.where = "\n".join(x for x in (f"Written in the topic: {TOPICS[self.here][0]}" if self.here else "",
+                                            f"Replying to Linda's message: {self.reply[:1500]}" if self.reply else "")
+                                if x)
+        self.handled_by = None
+
+    @property
+    def fin_pending(self):
+        return getattr(self.agent, "_fin_pending", None)
+
+    @property
+    def fc(self):
+        return getattr(self.agent, "finance_chat", None)
+
+    @property
+    def command(self):
+        return self.t.startswith("/")
+
+    def is_tx(self):
+        from linda.business.finance import phone_like
+        return bool(TX_ENTRY.match(self.t)) and not phone_like(self.t)   # '+395000 Ali' is money, '+998 90 ...' a phone
+
+    def money(self):
+        from linda.channels.telegram.telegram import topic
+        return topic(self.tg, "finance")                  # finance answers go to the Finance topic
+
+
+def route(agent, tg, text):
+    m = Msg(agent, tg, text)
+    for _, name, fn in HANDLERS:
+        try:
+            done = fn(m)
+        except Exception as e:
+            print(f"[route] {name} failed: {e!r}"[:220])
+            continue
+        if done:
+            m.handled_by = name
+            print(f"[route] {name}: {m.t[:60]!r}")
+            return m
+    return m
+
+
+@handler(10)
+def pointer(m):
+    """'I want to apply for this' + the thing it points at, sent next: one request."""
+    pend = getattr(m.agent, "_pointer", None)
+    last, m.agent._last_msg = getattr(m.agent, "_last_msg", 0), time.time()
+    if pend and time.time() - pend[1] < PAIR_WINDOW and not m.command:
+        m.agent._pointer = None
+        m.t = f"{pend[0]}\n\n{m.t}"                       # what the user meant + the thing itself, as ONE request
+        return False
+    if _is_pointer(m.t) and not m.fin_pending and time.time() - last > 120:
+        m.agent._pointer = (m.t, time.time())
+        m.tg.send_styled(S[_lang(m.agent)]["hint_title"], icon="📎", intro="Okay, send it and I'll take care of it.")
+        return True
+    return False
+
+
+@handler(20)
+def finance_answer(m):
+    """'yes' / 'add' / 'new' answers Linda's finance question."""
+    if m.fc and m.fc.awaiting() and m.fc.matches(m.t):
+        reply = m.fc.handle(m.t)
         if reply is not None:
-            print(f"[route] finance_chat answer: {t[:20]!r}")
-            with money:
-                return tg.send_styled("Finance", icon="💰", intro=reply)
-    if fc and fc.awaiting() and not fc.matches(t):      # "no it is for company finance": the LLM reads the answer
-        reply = fc.answer(t)
+            with m.money():
+                m.tg.send_styled("Finance", icon="💰", intro=reply)
+            return True
+    return False
+
+
+@handler(21)
+def finance_answer_free(m):
+    """'no it is for company finance': the LLM reads the answer to a finance question."""
+    if m.fc and m.fc.awaiting() and not m.fc.matches(m.t):
+        reply = m.fc.answer(m.t)
         if reply is not None:
-            print(f"[route] finance_chat answer (llm): {t[:40]!r}")
-            with money:
-                return tg.send_styled("Finance", icon="💰", intro=reply)
-    with money:
-        refined = fin_refine(agent, tg, t)               # "November" right after a finance question
-    if refined:
-        print(f"[route] finance follow-up: {t[:40]!r}")
-        return
-    pend = getattr(agent, "_fin_pending", None)
-    if pend and not _pin_like(t, _fin_pin(agent)):
-        agent._fin_pending = None                            # not a PIN: the PIN question is dropped, route normally
+            with m.money():
+                m.tg.send_styled("Finance", icon="💰", intro=reply)
+            return True
+    return False
+
+
+@handler(22)
+def finance_followup(m):
+    """'November' right after a finance question."""
+    with m.money():
+        return bool(fin_refine(m.agent, m.tg, m.t))
+
+
+@handler(25)
+def drop_pin_question(m):
+    """Anything that is not a PIN drops a waiting PIN question (the message is then routed normally)."""
+    if m.fin_pending and not _pin_like(m.t, _fin_pin(m.agent)):
+        m.agent._fin_pending = None
+    return False
+
+
+@handler(30)
+def undo(m):
+    """'undo 3' / 'undo all' after a saved message."""
     from linda.skills import digest
-    which = digest.undo_command(t)
-    if which is not None and getattr(agent, "_digest", None):    # "undo 3" / "undo all" after a long message
-        print(f"[route] digest undo {which}")
-        return tg.send_styled("Undo", icon="↩️", intro="\n".join(digest.undo(agent, which)))
-    if not getattr(agent, "_fin_pending", None):
-        try:
-            from linda.skills import phd
-            if phd.telegram_text(agent, tg, t):              # "I applied" after a /norway letter: mark the sheet row
-                return
-        except Exception as e:
-            print("[phd]", repr(e)[:200])
-    from linda.channels.telegram.telegram import TOPICS as _TOPICS, replied_to, written_in
-    here, reply = written_in(tg), replied_to()
-    where = "\n".join(x for x in (f"Written in the topic: {_TOPICS[here][0]}" if here else "",
-                                   f"Replying to Linda's message: {reply[:1500]}" if reply else "") if x)
-    # in Piano/Guitar, Ideas, Projects, Goals and Reminders even one line is read by the AI, with the topic as a hint
-    by_topic = here in ("music", "ideas", "projects", "goals", "reminders", "tasks", "notes") and not t.startswith("/")
-    if not getattr(agent, "_fin_pending", None) and (by_topic or digest.is_long(t)) and not TX_ENTRY.match(t):
-        from linda.business import clients
-        from linda.channels.telegram import understand
-        if not clients.looks_like_client(t) and understand.handle(agent, tg, t, where, here):   # client cards: own path
-            print(f"[route] {'topic ' + here if by_topic else 'long message'} -> digest ({len(t)} chars)")
-            return
-    fin = getattr(agent, "finance", None)
-    if fin and not getattr(agent, "_fin_pending", None) and not TX_ENTRY.match(t) and not t.startswith("/"):
-        entry = fin.as_entry(t)                          # "83000 taxi" (no sign): the LLM says if it is money
-        if entry != t:
+    which = digest.undo_command(m.t)
+    if which is None or not getattr(m.agent, "_digest", None):
+        return False
+    m.tg.send_styled("Undo", icon="↩️", intro="\n".join(digest.undo(m.agent, which)))
+    return True
+
+
+@handler(40)
+def applications(m):
+    """'applied', 'norway 2 - applied', 'norway 3 interview 20.12': the application sheets."""
+    if m.fin_pending:
+        return False
+    from linda.skills import phd
+    return bool(phd.telegram_text(m.agent, m.tg, m.t))
+
+
+@handler(50)
+def read_and_file(m):
+    """A long message, or anything written in a filing topic (Ideas, Piano/Guitar, Tasks...): the one message path."""
+    from linda.business import clients
+    from linda.channels.telegram import understand
+    from linda.skills import digest
+    by_topic = m.here in understand.TOPIC_FILES and not m.command
+    if m.fin_pending or not (by_topic or digest.is_long(m.t)) or TX_ENTRY.match(m.t) or clients.looks_like_client(m.t):
+        return False
+    return bool(understand.handle(m.agent, m.tg, m.t, m.where, m.here))
+
+
+@handler(60)
+def unsigned_amount(m):
+    """'83000 taxi' (no sign): the LLM says if it is money, and the text becomes '-83000 taxi'."""
+    fin = getattr(m.agent, "finance", None)
+    if fin and not m.fin_pending and not TX_ENTRY.match(m.t) and not m.command:
+        entry = fin.as_entry(m.t)
+        if entry != m.t:
             print(f"[route] unsigned entry -> {entry[:60]!r}")
-            t = entry
-    is_tx = bool(TX_ENTRY.match(t)) and not phone_like(t)   # '+395000 Ali' is money, '+998 90 ...' a phone
-    if not getattr(agent, "_fin_pending", None) and not is_tx and not t.startswith("/"):
-        try:
-            from linda.skills import chess_coach
-            if chess_coach.telegram_text(agent, tg, t):      # a puzzle answer ("Nf3", "hint") or a Lichess game link
-                print(f"[route] chess coach: {t[:40]!r}")
-                return
-        except Exception as e:
-            print("[chess coach]", repr(e)[:200])
-    if not getattr(agent, "_fin_pending", None) and not is_tx:   # a PIN reply must reach the finance gate first
-        try:
-            from linda.business import clients
-            if clients.telegram_text(agent, tg, t):          # before finance: "+998 ..." is not an amount
-                return
-            from linda.business import bot_stats
-            if bot_stats.telegram_text(agent, tg, t):        # before finance: "payments in Quizzer" needs no PIN
-                return
-        except Exception as e:
-            print("[clients]", repr(e)[:200])
-    with money:
-        gated = finance_gate(agent, tg, t)
-    if gated:
-        print(f"[route] finance gate: {t[:60]!r}")
-        return
-    if fc:
-        with money:
-            reply = fc.handle(t)
-            if reply is not None:
-                print(f"[route] finance_chat (entry/undo/summary): {t[:60]!r}")
-                return tg.send_styled("Finance", icon="💰", intro=reply)
-    m = re.match(r"^/(\w+)(?:@\w+)?\s*(.*)$", t, re.S)
-    if m:
-        print(f"[route] command /{m.group(1)}")
-        cmd, rest = m.group(1).lower(), m.group(2).strip()
-        return _command(agent, tg, cmd, rest)
-    print(f"[route] free text -> brain: {t[:60]!r}")
-    return _free_text(agent, tg, t)
+            m.t = entry
+    return False
+
+
+@handler(70)
+def chess(m):
+    """A puzzle answer ('Nf3', 'hint') or a Lichess game link."""
+    if m.fin_pending or m.is_tx() or m.command:
+        return False
+    from linda.skills import chess_coach
+    return bool(chess_coach.telegram_text(m.agent, m.tg, m.t))
+
+
+@handler(80)
+def clients_text(m):
+    """Agency clients (before finance: '+998 ...' is a phone, not an amount)."""
+    if m.fin_pending or m.is_tx():
+        return False
+    from linda.business import clients
+    return bool(clients.telegram_text(m.agent, m.tg, m.t))
+
+
+@handler(81)
+def bot_stats(m):
+    """Questions about your bots ('payments in Quizzer' needs no PIN)."""
+    if m.fin_pending or m.is_tx():
+        return False
+    from linda.business import bot_stats as stats
+    return bool(stats.telegram_text(m.agent, m.tg, m.t))
+
+
+@handler(90)
+def finance_questions(m):
+    """Finance questions and the PIN."""
+    with m.money():
+        return bool(finance_gate(m.agent, m.tg, m.t))
+
+
+@handler(95)
+def finance_entries(m):
+    """'+50000 salary', 'undo', '/summary'."""
+    if not m.fc:
+        return False
+    with m.money():
+        reply = m.fc.handle(m.t)
+        if reply is None:
+            return False
+        m.tg.send_styled("Finance", icon="💰", intro=reply)
+    return True
+
+
+@handler(100)
+def command(m):
+    """/tasks, /norway find, /letter..."""
+    c = re.match(r"^/(\w+)(?:@\w+)?\s*(.*)$", m.t, re.S)
+    if not c:
+        return False
+    _command(m.agent, m.tg, c.group(1).lower(), c.group(2).strip())
+    return True
+
+
+@handler(200)
+def free_text(m):
+    """Everything else: the one message path (via chat._free_text: smart home and news first)."""
+    _free_text(m.agent, m.tg, m.t)
+    return True
 
 
 def start_telegram(agent, tg):

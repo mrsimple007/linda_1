@@ -1,0 +1,126 @@
+"""The Telegram router (linda/channels/telegram/routing.py): real messages and the handler that must catch each.
+Skills are stubbed, so only the routing is tested: fast, offline. Add a line here for every misrouted message you
+find. Run: python tests/router_test.py"""
+import pathlib
+import sys
+import time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from linda.channels.telegram import routing as R  # noqa: E402
+from linda.channels.telegram import telegram as T  # noqa: E402
+from linda.channels.telegram import understand  # noqa: E402
+from linda.skills import phd, chess_coach  # noqa: E402
+from linda.business import clients, bot_stats  # noqa: E402
+
+calls = []
+phd.mark = lambda agent, tg, ref: calls.append(("applied", ref))
+phd.mark_result = lambda agent, tg, ref, result, day=None: calls.append(("result", ref, result))
+understand.handle = lambda agent, tg, t, where="", here=None, hints="": calls.append(("understand", t, here)) or True
+chess_coach.telegram_text = lambda agent, tg, t: t.strip() in ("Nf3", "hint")
+clients.telegram_text = lambda agent, tg, t: t.lower().startswith("client ")
+bot_stats.telegram_text = lambda agent, tg, t: "users in quizzer" in t.lower()
+R.finance_gate = lambda agent, tg, t: "my balance" in t.lower()
+R.fin_refine = lambda agent, tg, t: False
+R._command = lambda agent, tg, cmd, rest: calls.append(("command", cmd, rest))
+R._free_text = lambda agent, tg, t: calls.append(("free", t))
+
+
+class FC:
+    def awaiting(self):
+        return False
+
+    def matches(self, t):
+        return False
+
+    def handle(self, t):
+        return "saved" if R.TX_ENTRY.match(t) else None
+
+
+class Fin:
+    def as_entry(self, t):
+        return "-83000 taxi" if t == "83000 taxi" else t
+
+
+class TG:
+    def send_styled(self, *a, **k):
+        calls.append(("card", k.get("intro", "")))
+
+    def send(self, t):
+        calls.append(("card", t))
+
+
+class Store:
+    def get(self, k):
+        return None
+
+
+class Agent:
+    cfg = {"phd": {}}
+
+    def __init__(self):
+        self.finance_chat, self.finance, self.store, self._digest = FC(), Fin(), Store(), None
+        self._last_msg = 0
+
+
+def route(text, here=None, digest_batch=False, store=None):
+    calls.clear()
+    ag = Agent()
+    if digest_batch:
+        ag._digest = {"ts": time.time(), "items": []}
+    if store:
+        ag.store = store
+    T._where.origin = (-100, {"music": 25, "ideas": 23, None: None}[here]) if here else None
+    tg = TG()
+    tg.topic_id = lambda key: {"music": 25, "ideas": 23}.get(key)
+    m = R.route(ag, tg, text)
+    T._where.origin = None
+    return m.handled_by
+
+
+# (message, written in topic, expected handler)
+CASES = [
+    ("norway 2 - applied", None, "applications"),            # row first: was sent to the chat AI, closed a task
+    ("sheet2 2 - applied", None, "applications"),
+    ("applied norway 2", None, "applications"),
+    ("norway 3 interview 20.12", None, "applications"),
+    ("117 rejected", None, "applications"),
+    ("/tasks", None, "command"),
+    ("/letter norway 2", None, "command"),
+    ("Idea 10 - Learning stage", "music", "read_and_file"),  # a song stage in Piano/Guitar: was saved as an idea
+    ("add the lingo match to projects", "ideas", "read_and_file"),
+    ("call the bank\nbuy milk and bread", None, "read_and_file"),
+    ("what projects do i have?", None, "free_text"),
+    ("Today I practiced Idea 10 for 20 mins on piano", None, "free_text"),
+    ("+50000 salary", None, "finance_entries"),
+    ("83000 taxi", None, "finance_entries"),                  # unsigned: rewritten to -83000 taxi first
+    ("what is my balance", None, "finance_questions"),
+    ("I want to apply for this", None, "pointer"),
+    ("Nf3", None, "chess"),
+    ("client Ali paid the visa fee", None, "clients_text"),
+    ("how many new users in quizzer today", None, "bot_stats"),
+]
+bad = [(t, here, want, got) for t, here, want in CASES if (got := route(t, here)) != want]
+assert not bad, "\n".join(f"{t!r} in {here}: expected {want}, got {got}" for t, here, want, got in bad)
+
+# details
+route("norway 2 - applied")
+assert calls == [("applied", ("Norway", 2))], calls
+route("Idea 10 - Learning stage", "music")
+assert calls == [("understand", "Idea 10 - Learning stage", "music")], calls
+route("83000 taxi")
+assert ("card", "saved") in calls
+assert route("undo 2", digest_batch=True) == "undo" and route("undo 2") == "free_text"   # undo needs something saved
+assert route("applied") == "free_text"                                           # no letter written lately: chat
+assert [n for _, n, _ in R.HANDLERS][:3] == ["pointer", "finance_answer", "finance_answer_free"]
+assert R.HANDLERS[-1][1] == "free_text"
+
+
+# a handler that crashes is skipped, the message still gets handled
+def broken(m):
+    raise RuntimeError("boom")
+
+
+R.HANDLERS.insert(0, (1, "broken", broken))
+assert route("what projects do i have?") == "free_text"
+R.HANDLERS.pop(0)
+print("all router tests passed")
