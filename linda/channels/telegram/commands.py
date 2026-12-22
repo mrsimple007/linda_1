@@ -155,7 +155,8 @@ def _open_ideas(path):
 
 def _project_files(agent):
     folder = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser() / "projects"
-    return [p for p in sorted(folder.glob("*.md")) if p.stem.lower() not in ("readme", "general")] if folder.is_dir() else []
+    hidden = {"readme", "general"} | {h.lower() for h in (agent.cfg.get("projects") or {}).get("hidden", [])}
+    return [p for p in sorted(folder.glob("*.md")) if p.stem.lower() not in hidden] if folder.is_dir() else []
 
 
 def _ideas_list(agent, tg):
