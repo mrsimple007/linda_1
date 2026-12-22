@@ -1,5 +1,6 @@
 """Tool handlers used by voice (news, birthday list) and the /commands."""
 import datetime
+import pathlib
 import re
 from linda import tools
 from linda.i18n import fmt_date, fmt_today
@@ -142,6 +143,72 @@ def _pieces(text, n=3500):
     return out + ([cur] if cur else [])
 
 
+def _open_ideas(path):
+    """'- [ ] idea (22.12.2026)' lines of a project file -> idea texts (done ones are left out)."""
+    import re as _re
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [_re.sub(r"\s*\(\d\d\.\d\d\.\d{4}\)\s*$", "", m) for m in _re.findall(r"(?m)^- \[ \] (.+?)\s*$", text)]
+
+
+def _project_files(agent):
+    folder = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser() / "projects"
+    return [p for p in sorted(folder.glob("*.md")) if p.stem.lower() not in ("readme", "general")] if folder.is_dir() else []
+
+
+def _ideas_list(agent, tg):
+    """/ideas: your ideas (active ones in the ideas file) and the open ideas of each product."""
+    from linda.skills import proactive
+    sections = []
+    own = proactive._entries(agent, "ideas")
+    if own:
+        sections.append(("💡 Your ideas", [f"• {esc(t)} <i>({esc(st)})</i>" for t, _, st in own[:20]]))
+    for p in _project_files(agent):
+        ideas = _open_ideas(p)
+        if ideas:
+            sections.append((f"🚀 {p.stem} ({len(ideas)} open)", [f"• {esc(x[:120])}" for x in ideas[:8]]
+                             + ([f"<i>…and {len(ideas) - 8} more</i>"] if len(ideas) > 8 else [])))
+    return tg.send_styled("Ideas", sections, icon="💡", intro="" if sections else "No ideas saved yet.",
+                          footer="Send a new one in the Ideas topic, or: /idea …")
+
+
+def _goals_list(agent, tg):
+    """/goals: the active goals of your goals file, and the open ones Linda added."""
+    import re as _re
+    from linda.skills import proactive
+    goals = [f"• {esc(t)} <i>({esc(st)})</i>" for t, _, st in proactive._entries(agent, "goals")]
+    f = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser() / "notes" / "root_goals.md"
+    try:
+        added = _re.findall(r"(?m)^- \[ \] (.+?)\s*$", f.read_text(encoding="utf-8").split("## Added by Linda", 1)[1])
+    except (OSError, IndexError):
+        added = []
+    sections = [("🎯 Goals", goals)] if goals else []
+    if added:
+        sections.append(("Added by you through Linda", [f"• {esc(x)}" for x in added]))
+    return tg.send_styled("Goals", sections, icon="🎯", intro="" if sections else "No goals saved yet.",
+                          footer="Add one with /goal …")
+
+
+def _projects_list(agent, tg):
+    """/projects: every project, its open tasks, open ideas and last progress."""
+    import re as _re
+    open_tasks = agent.store.open_tasks()
+    lines = []
+    for p in _project_files(agent):
+        text = p.read_text(encoding="utf-8")
+        last = (_re.findall(r"(?m)^- (\d{4}-\d\d-\d\d) ·", text) or [""])[-1]
+        key = lambda x: _re.sub(r"[^a-z]|bot$", "", _re.sub(r"[^a-z]", "", str(x).lower()))   # "simple quizzer bot"
+        tasks = sum(1 for r in open_tasks if r[4] and key(r[4]) and key(r[4]) == key(p.stem))
+        parts = [f"{tasks} open task{'s' * (tasks != 1)}" if tasks else "", f"{len(_open_ideas(p))} open idea{'s' * (len(_open_ideas(p)) != 1)}"
+                 if _open_ideas(p) else "", f"last progress {last}" if last else ""]
+        lines.append(f"• <b>{esc(p.stem)}</b>" + (": " + ", ".join(x for x in parts if x) if any(parts) else ""))
+    return tg.send_styled("Projects", [("", lines)] if lines else [], icon="🚀",
+                          intro="" if lines else "No projects yet.", footer="Add one in the Projects topic: "
+                                                                            "\"add LingoMatch to projects\"")
+
+
 def _notes_command(agent, tg, rest):
     """/notes: every quick note in full + the reference files. /notes <name>: that file in full."""
     if rest:
@@ -177,7 +244,8 @@ DIRECT = {"idea": "idea", "goal": "goal", "profile": "profile", "task": "task", 
 
 CMD_TOPIC = {"norway": "phd", "phd": "phd", "germany": "phd", "letter": "phd", "applied": "phd", "deadlines": "phd", "result": "phd", "tasks": "tasks", "done": "tasks", "plan": "tasks",
              "plans": "tasks", "task": "tasks", "reminders": "tasks", "today": "tasks",
-             "birthdays": "tasks", "review": "general", "goal": "goals", "idea": "ideas", "note": "notes",
+             "birthdays": "tasks", "review": "general", "goal": "goals", "goals": "goals", "idea": "ideas", "ideas": "ideas",
+             "projects": "projects", "note": "notes",
              "notes": "notes", "memory": "notes", "journal": "notes", "profile": "notes", "summary": "finance",
              "stats": "projects", "client": "clients", "clients": "clients", "client_undo": "clients",
              "followups": "clients", "chess": "chess", "puzzle": "chess", "songs": "music"}
@@ -257,6 +325,12 @@ def _command_in_topic(agent, tg, cmd, rest):
     if cmd == "done":
         return _done_command(agent, tg, rest) if rest else \
             tg.send_styled(t["hint_title"], icon="💬", intro="Write it after the command, like: /done exam")
+    if cmd in ("ideas", "idea") and not rest:
+        return _ideas_list(agent, tg)
+    if cmd in ("goals", "goal") and not rest:
+        return _goals_list(agent, tg)
+    if cmd == "projects":
+        return _projects_list(agent, tg)
     if cmd in DIRECT:
         if not rest:
             return tg.send_styled(t["hint_title"], icon="💬", intro=t["usage"].format(ex=f"/{cmd} …"))
