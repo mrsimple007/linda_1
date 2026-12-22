@@ -1,0 +1,171 @@
+"""/norway (linda/skills/phd.py) without network or AI: dates, deadlines, duplicates, writing rules, and the sheet
+insert with its read-back check and rollback (on a fake in-memory sheet). Run: python tests/phd_test.py"""
+import datetime
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from linda.skills import phd  # noqa: E402
+
+D = datetime.date
+P = phd.parse_deadline
+
+# ---- every deadline format in the sheet
+for s, want in ((" 24th January 2027", D(2027, 1, 24)), ("30 Apr 2026 - 23:59", D(2026, 4, 30)),
+                ("31.01.2027", D(2027, 1, 31)), ("2027-01-31 12:00", D(2027, 1, 31)), ("28/02/2026", D(2026, 2, 28)),
+                ("15.Jan.2026", D(2026, 1, 15)), ("December 1, 2026", D(2026, 12, 1)), ("1.9.2026", D(2026, 9, 1)),
+                ("3rd Sept 2026", D(2026, 9, 3)), ("1st December 2026", D(2026, 12, 1))):
+    assert P(s) == want, (s, P(s))
+assert P("ASAP") is None and P("15 April") is None and P("31.02.2027") is None
+assert phd.sheet_date(D(2027, 1, 24)) == " 24th January 2027"
+assert [phd.sheet_date(D(2027, 1, d)).split()[0] for d in (1, 2, 3, 4, 11, 12, 13, 21, 22, 23)] == \
+    ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd"]
+today = D(2026, 12, 22)
+assert phd.when(today, today) == "today" and phd.when(D(2026, 12, 23), today) == "tomorrow"
+assert phd.when(D(2026, 12, 31), today) == "in 9 days"
+
+
+# ---- deadlines: open only (no status, not past), sorted, ties on the last date come along, warnings
+def row(*c):
+    return (list(c) + [""] * 9)[:9]
+
+
+rows = [row("Name", "University", "Country", "Deadline", "Link", "Status", "Add. info"),
+        row("Past", "NTNU", "Norway", " 1st December 2026", "l0"),
+        row("Applied", "UiT", "Norway", " 25th December 2026", "l1", "Applied - 20.12.2026"),
+        row("A", "NTNU", "Norway", " 24th December 2026", "l2", "", "Fit 5 - LLM evaluation"),
+        row("B", "", "Spain", "31 Dec 2026 - 23:59", "l3"),
+        row("C", "UiB", "Norway", "03.01.2027", "l4", "", "Fit 3 - energy. ⚠️ needs MSc in mechanical engineering"),
+        row("D", "UiS", "Norway", "2027-01-03", "l5", "", "Fit 4"),
+        row("Today", "NMBU", "Norway", "22.12.2026", "l6"),
+        row("", "", "Norway"),                                         # placeholder row
+        row("GRADUATE PROGRAMMS")]
+got = phd.deadlines({}, n=3, today=today, rows=rows)
+assert [x["title"] for x in got] == ["Today", "A", "B"], got
+got = phd.deadlines({}, n=4, today=today, rows=rows)
+assert [x["title"] for x in got] == ["Today", "A", "B", "C", "D"], got          # C and D share the 4th date
+c = got[3]
+assert c["fit"] == "3" and c["warn"] == "needs MSc in mechanical engineering" and c["uni"] == "UiB" and c["row"] == 6
+assert got[2]["uni"] == "Spain"                                               # no university: the country
+lines = phd.deadline_lines(got, today)
+assert lines[0].startswith("1. 22 Dec (today) | NMBU | Today") and "row 8" in lines[0]
+assert "Fit 3" in lines[3] and "⚠️ needs MSc" in lines[3]
+
+# ---- duplicates: ids from links anywhere in the row, titles too
+ids, titles = phd.known_ids([row("PhD in X", "NTNU", "Norway", "", "https://www.jobbnorge.no/en/available-jobs/job/311698/phd-x"),
+                             row("Y", "", "", "", "https://euraxess.ec.europa.eu/jobs/419721", "Expired"),
+                             row("Z", "", "", "", "", "", "", "see jobbnorge.no/ledige-stillinger/stilling/314159")])
+assert ids == {("jn", "311698"), ("eu", "419721"), ("jn", "314159")}, ids
+assert "phd in x" in titles
+assert phd.short_uni("NTNU - Norwegian University of Science and Technology") != ""
+assert phd.short_uni("Norwegian University of Life Sciences (NMBU)") == "Uni of Life Sciences"
+assert phd.short_uni("University of Stavanger") == "Uni Stavanger" and phd.short_uni("Some Institute") == "Some Institute"
+
+# ---- writing rules
+t = phd.tidy("From 2019–2023 I worked — hard. “Quoted” and **bold**, *Title*, a ‑ hyphen, 5 * 3.")
+assert "–" not in t and "—" not in t and "2019 to 2023" in t and '"Quoted"' in t and "**" not in t
+assert '"Title"' in t and "5 * 3" in t and "‑" not in t
+assert phd.style_hits("A crucial and robust landscape. I am eager to start.") == ["crucial", "eager to", "landscape",
+                                                                                 "robust"]
+assert phd.style_hits("It is not just a model, but a system.") and not phd.style_hits("A plain sentence.")
+assert phd.risky("This was peer-reviewed. All good. I used EnergyPlus.") == ["This was peer-reviewed.",
+                                                                            "I used EnergyPlus."]
+assert phd.unknown_numbers("Up 20% on 1.13 million orders, 37% faster, since 2024.", "up 20% and 1.13 million", "") \
+    == ["37%"]
+assert phd._bullets("- one\n- none\n* two\nNone identified; all good\n") == ["one", "two"]
+sec = phd._sections("===LETTER===\nDear\n\nText\n===CHECK===\n- a\n===MISMATCH===\n- none")
+assert sec["LETTER"] == "Dear\n\nText" and phd._bullets(sec["CHECK"]) == ["a"] and not phd._bullets(sec["MISMATCH"])
+for bad in ("https://euraxess.ec.europa.eu/jobs/419721", "hello"):
+    try:
+        phd.resolve({}, bad)
+        raise AssertionError("resolve should refuse " + bad)
+    except RuntimeError as e:
+        assert ("EURAXESS" in str(e)) == ("euraxess" in bad)
+
+
+# ---- the sheet insert on a fake Google Sheets API (rows of 9 cells)
+class Req:
+    def __init__(self, fn):
+        self.fn = fn
+
+    def execute(self):
+        return self.fn()
+
+
+class FakeAPI:
+    def __init__(self, rows, corrupt=False):
+        self.data, self.corrupt = [list(r) for r in rows], corrupt
+
+    def _rng(self, rng):
+        import re
+        m = re.search(r"!A(\d+):[A-Z](\d*)", rng)
+        return int(m[1]), int(m[2]) if m[2] else None
+
+    def values(self):
+        return self
+
+    def get(self, spreadsheetId=None, range=None, fields=None):
+        if fields:
+            return Req(lambda: {"sheets": [{"properties": {"title": "Sheet1", "sheetId": 7}}]})
+        a, b = self._rng(range)
+        rows = self.data[a - 1:b] if b else self.data[a - 1:]
+        while rows and not any(rows[-1]):
+            rows = rows[:-1]
+        return Req(lambda: {"values": [list(r) for r in rows]})
+
+    def update(self, spreadsheetId, range, valueInputOption, body):
+        a, _ = self._rng(range)
+
+        def do():
+            for i, v in enumerate(body["values"]):
+                self.data[a - 1 + i][:len(v)] = v
+            if self.corrupt:
+                self.data[a - 2][0] = "OVERWRITTEN"                    # a bad write hits the row above
+        return Req(do)
+
+    def batchUpdate(self, spreadsheetId, body):
+        def do():
+            for r in body["requests"]:
+                if "insertDimension" in r:
+                    g = r["insertDimension"]["range"]
+                    for _ in range(g["endIndex"] - g["startIndex"]):
+                        self.data.insert(g["startIndex"], [""] * 9)
+                else:
+                    g = r["deleteDimension"]["range"]
+                    del self.data[g["startIndex"]:g["endIndex"]]
+        return Req(do)
+
+
+def sheet(api):
+    s = phd.Sheet.__new__(phd.Sheet)
+    s.sid, s.tab, s.anchor, s.api = "x", "Sheet1", "GRADUATE PROGRAMMS", api
+    return s
+
+
+base = [row("Name"), row("old A", "NTNU"), row("", "", "Norway"), row("old B", "UiT"), row("GRADUATE PROGRAMMS"),
+        row("Nordea", "x")]
+new = [["New 1", "UiT", "Norway", " 24th January 2027", "l1", "", "Fit 5"], ["New 2", "NTNU", "Norway", " 25th January 2027", "l2", "", "Fit 4"]]
+api = FakeAPI(base)
+s = sheet(api)
+at = s.anchor_row(s.rows())
+assert at == 5
+ok, problem = s.insert(at, new)
+assert ok and not problem, problem
+assert [r[0] for r in api.data] == ["Name", "old A", "", "old B", "New 1", "New 2", "GRADUATE PROGRAMMS", "Nordea"]
+assert api.data[2][2] == "Norway" and api.data[4][3] == " 24th January 2027"          # placeholder row kept
+
+api = FakeAPI(base, corrupt=True)                                                  # read-back finds the damage
+s = sheet(api)
+ok, problem = s.insert(5, new)
+assert not ok and "above the block changed" in problem, problem
+assert [r[0] for r in api.data] == ["Name", "old A", "", "OVERWRITTEN", "GRADUATE PROGRAMMS", "Nordea"]
+assert "still differs" in problem                                                  # rollback said it is not clean
+
+api = FakeAPI([row("Name"), row("x")])
+try:
+    sheet(api).anchor_row(sheet(api).rows())
+    raise AssertionError("no anchor row should raise")
+except RuntimeError as e:
+    assert "find at A125" in str(e)
+
+print("all phd tests passed")

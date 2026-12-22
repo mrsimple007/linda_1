@@ -55,6 +55,7 @@ DEFAULTS = {
         {"id": "backup", "at": "03:00", "action": "backup", "grace_h": 21}],
     "backup": {"dir": "", "keep_daily": 7, "keep_weekly": 4},   # dir "": iCloud Drive/Linda backups, else ~/LindaData/backups
     "birthdays": {"notify": True, "greeting_language": "uz"},
+    "phd": {"spreadsheet_id": "", "tab": "Sheet1", "insert_above": "GRADUATE PROGRAMMS", "min_fit": 3},
     "calendar": {"enabled": True, "remind_minutes": 10},
     "morning": {"news": True, "weather": True},
     "chess": {"skill_level": 5, "think_time": 0.3, "window": True},

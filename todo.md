@@ -53,6 +53,7 @@ python check_setup.py        # keys, models, folders, mic (makes one real Gemini
   intents the words do not support.
 - ✅ **STT**: "fast" mode (one Whisper pass, language from text), hallucination filter incl. YouTube outros.
 - ✅ **Chess coach** (2026-12-12): blitz/rapid only (Lichess / PGN), adds only new games on each sync, Stockfish analysis with 3 engines in parallel, a 3-part report (numbers incl. fast vs slow moves, real example positions, AI coach's notes), weekly progress (Sundays, `/chess week`), questions in plain words ("my losses in the Caro-Kann"), puzzles from your own mistakes: repeats + 5 new a day.
+- 🟡 **PhD assistant `/norway`** (2026-12-22): nearest open deadlines from PHD_LIST_2026 (every date format), `find` scans Jobbnorge (title screen, then full ad scored 1-5 against `~/LindaData/data/phd/context.md`), inserts fits >= 3 above GRADUATE PROGRAMMS and reads back (rolls back on damage), `letter <row|link|ad text>` drafts a .docx with a fact check list. EURAXESS blocks automated reading (paste the ad). Letters from the free models need the check list.
 - ✅ **MCP**: Dictator reads all data (`linda_sql`, `linda_files`, `linda_recall`) and changes it only via `ask_linda`.
 
 ## 4. Open problems

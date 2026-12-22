@@ -115,8 +115,8 @@ class Provider:
         self.cool_until = time.time() + wait
         print(f"[{self.name}] resting {wait / 60:.0f} min" if wait >= 120 else f"[{self.name}] resting {wait:.0f}s")
 
-    def chat(self, msgs, tool_defs, effort="low", temp=0.3, timeout=None):
-        kw = dict(model=self.model, messages=msgs, max_tokens=2500, temperature=temp)
+    def chat(self, msgs, tool_defs, effort="low", temp=0.3, timeout=None, max_tokens=2500):
+        kw = dict(model=self.model, messages=msgs, max_tokens=max_tokens, temperature=temp)
         if tool_defs:
             kw.update(tools=tool_defs, tool_choice="auto")
         if "gpt-oss" in self.model:

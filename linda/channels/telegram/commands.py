@@ -195,6 +195,9 @@ def _command(agent, tg, cmd, rest):
         if cmd == "followups":
             return proactive.send_followups(agent, tg, quiet=False)
         return proactive.send_weekly_review(agent, tg)
+    if cmd in ("norway", "phd"):
+        from linda.skills import phd
+        return phd.telegram_command(agent, tg, rest)
     if cmd in ("chess", "puzzle"):
         from linda.skills import chess_coach
         return chess_coach.telegram_command(agent, tg, cmd, rest)
