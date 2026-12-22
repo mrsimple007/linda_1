@@ -46,7 +46,7 @@ def handle(agent, tg, text, where="", here=None, hints=""):
     from linda.skills import digest
     plan = None
     if not direct(text, here):
-        plan = digest.plan(agent, text, lambda s, u: llm_text(agent, s, u, temp=0),
+        plan = digest.plan(agent, text, lambda s, u: llm_text(agent, s, u, temp=0, task="reader"),
                            "\n".join(x for x in (where, hints) if x))
     items = (plan or {}).get("items") or []
     asks = ((plan or {}).get("questions") or []) + ((plan or {}).get("act") or [])

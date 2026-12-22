@@ -155,23 +155,13 @@ def _save_reference_direct(agent, tg, text):
 
 
 # ============================ LLM helper ========================================
-def llm_text(agent, system, user, temp=0.2):
-    """One plain LLM call: Groq/Mistral first (agent.providers), Gemini last. '' if everything fails."""
-    msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-    for p in getattr(agent, "providers", None) or []:
-        try:
-            if not p.ready():
-                continue
-            r = p.chat(msgs, None, temp=temp, timeout=30)
-            txt = (getattr(r, "content", "") or "").strip()
-            if txt:
-                return txt
-        except Exception as e:
-            try:
-                p.cool(e)
-            except Exception:
-                pass
-            print(f"[llm {getattr(p, 'name', '?')}] failed: {repr(e)[:120]}")
+def llm_text(agent, system, user, temp=0.2, task="general"):
+    """One plain AI call through the gateway (linda/llm_gateway.py: the right free model for the task); the native
+    Gemini client last. '' if everything fails."""
+    from linda import llm_gateway
+    txt = llm_gateway.ask(agent, system, user, temp=temp, task=task)
+    if txt:
+        return txt
     g = getattr(agent, "gemini", None)
     if g is not None:
         try:

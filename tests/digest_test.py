@@ -115,7 +115,7 @@ PLAN = {"items": [
     {"tool": "task_add", "args": {"title": "x", "telegram": True, "bogus": 1}, "label": ""},
 ], "questions": ["Qancha vazifam bor?"]}
 from linda.channels.telegram import common  # noqa: E402
-common.llm_text = lambda agent, system, user, temp=0.2: json.dumps(PLAN) if "file ONE long message" in system else ""
+common.llm_text = lambda agent, system, user, temp=0.2, **kw: json.dumps(PLAN) if "file ONE long message" in system else ""
 
 p = digest.plan(ag, LONG, lambda s, u: json.dumps(PLAN))
 assert [i["tool"] for i in p["items"]] == ["task_add", "task_add", "journal_add", "save_note", "finance_entry",
@@ -174,9 +174,9 @@ assert "this week" in heads[0] or week_end == datetime.date.today() + datetime.t
     or datetime.date.today().weekday() == 6, heads
 
 # ---- an LLM that finds nothing: the normal flow takes the message
-common.llm_text = lambda agent, system, user, temp=0.2: '{"items": [], "questions": []}'
+common.llm_text = lambda agent, system, user, temp=0.2, **kw: '{"items": [], "questions": []}'
 assert digest.handle(ag, FakeTG(), LONG) is False
-common.llm_text = lambda agent, system, user, temp=0.2: ""
+common.llm_text = lambda agent, system, user, temp=0.2, **kw: ""
 assert digest.handle(ag, FakeTG(), LONG) is False
 
 # ---- Telegram splits a long message: parts are joined

@@ -66,7 +66,7 @@ PLAN = {"items": [], "questions": [], "act": []}
 planned = []
 
 
-def fake_llm(agent, system, user, temp=0.2):
+def fake_llm(agent, system, user, temp=0.2, **kw):
     if "file ONE long message" in system:
         planned.append(user)
         return json.dumps(PLAN)
@@ -129,7 +129,7 @@ out = digest.undo(ag, [2])
 assert "Buy milk" not in [r[1] for r in ag.store.open_tasks()] and "Call the bank" in [r[1] for r in ag.store.open_tasks()], out
 
 # ---- 7. the reader is down (no JSON): the whole message goes to the loop, nothing is lost
-common.llm_text = lambda agent, system, user, temp=0.2: ""
+common.llm_text = lambda agent, system, user, temp=0.2, **kw: ""
 tg = FakeTG()
 assert understand.handle(ag, tg, "call Aziz tomorrow")
 assert ag.brain.calls[-1][0] == "call Aziz tomorrow" and tg.out[-1]["intro"] == "Here is the answer."

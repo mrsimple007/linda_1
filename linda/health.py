@@ -55,6 +55,10 @@ def status_sections(agent):
     for p in provs:
         rest = getattr(p, "cool_until", 0) - now.timestamp()
         lines.append(f"• {esc(p.name)}: " + (f"resting {int(rest // 60)} min {int(rest % 60)} s" if rest > 0 else "ready"))
+    from linda import llm_gateway
+    used = llm_gateway.stats_line()
+    if used:
+        lines.append(f"<i>Calls since start: {esc(used)}</i>")
     secs.append(("🧠 AI models", lines or ["none configured"]))
     errs = errors(agent)
     recent = [e for e in errs if e["at"] >= f"{now - datetime.timedelta(days=2):%Y-%m-%d %H:%M}"]

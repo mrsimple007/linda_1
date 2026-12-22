@@ -741,7 +741,7 @@ def short_uni(employer):
 # ------------------------------------------------------------------ AI steps
 def _llm(agent, system, user, temp=0.1):
     from linda.channels.telegram.common import llm_text
-    return llm_text(agent, system, user, temp=temp)
+    return llm_text(agent, system, user, temp=temp, task="scoring")
 
 
 def _strong(agent, system, user, temp=0.3, patience=240):
