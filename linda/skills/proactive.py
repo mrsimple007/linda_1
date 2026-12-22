@@ -6,11 +6,13 @@ Settings (config.yaml `proactive`, all optional):
   remind_within_days: 7         list every task due within this many days (today included)
   overdue_days: 3               keep reminding about an overdue task for this many days
   phd_days: 10                  PhD positions (sheet rows without a status) whose deadline is this close
+  checkins: [1, 4]              check-ins a day (random count in this range, at random moments; [0, 0] = off)
+  checkin_hours: [10, 21.5]     the part of the day they may come in
   client_idle_days: 7           a client with no progress for this long is listed in the follow-ups
   review_finance: false         add money in / out to the weekly review (finance is PIN-protected in chat)"""
 import datetime, html, pathlib, re, sqlite3, time
 
-DEFAULTS = {"remind_within_days": 7, "overdue_days": 3, "phd_days": 10, "client_idle_days": 7, "review_finance": False}
+DEFAULTS = {"remind_within_days": 7, "overdue_days": 3, "phd_days": 10, "checkins": [1, 4], "checkin_hours": [10, 21.5], "client_idle_days": 7, "review_finance": False}
 WEEK_KEY = "weekly_plans_until"        # store key: until when a reply counts as next week's plans
 WEEK_HINT = ("The user is answering the weekly review question 'what matters most next week'. Each plan they list "
              "is a NEW task (task_add, one call per plan; due only if they name a day). Never re-add an open task.")
@@ -370,8 +372,11 @@ def close_week_window(agent):
 NUDGE_SYSTEM = (
     "You are Linda, the user's personal assistant. Like a friend walking by, you noticed ONE thing he wrote down "
     "earlier. Write 2 or 3 short sentences in English, addressed to him: name the thing, say when he wrote it (use "
-    "the date given, never invent one), suggest one small concrete next step, and ask whether he wants to continue "
-    "it or close it. Plain text, no greeting, no list, no emoji, nothing that is not in the item.")
+    "the date given, never invent one; if there is no date, do not mention one), suggest one small concrete next "
+    "step, and ask whether he wants to continue it or close it. For a saved note, fact or part of his notes, remind "
+    "him of it and ask whether it still matters or how he will use it. Open in a casual, surprising way and vary it "
+    "(for example 'Random thought:', 'Hey, remember', 'I was looking through your notes and'). Plain text, no "
+    "greeting, no list, no emoji, nothing that is not in the item.")
 NUDGE_SEEN_DAYS = 14
 
 
@@ -402,6 +407,19 @@ def nudge_candidates(agent, today=None):
             out.append((f"client:{r[0]}", "client", r[1], d, ", ".join(x for x in (r[2], r[3]) if x)[:200] or "no notes"))
     except Exception:
         pass
+    try:                                                       # things he asked Linda to remember
+        for r in agent.store.q("SELECT id, text, ts FROM notes ORDER BY ts DESC LIMIT 200"):
+            d = datetime.date.fromtimestamp(r[2]) if r[2] else None
+            out.append((f"note:{r[0]}", "note you saved", r[1][:300], d, "a fact or note"))
+    except Exception:
+        pass
+    notes = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser() / "notes"
+    for f in sorted(notes.glob("*.md")) if notes.is_dir() else []:  # topic notes: courses, research, plans
+        if f.stem.startswith("root_") or f.stem == "welcome":
+            continue
+        for h in re.findall(r"(?m)^#{2,3}\s+(.+?)\s*$", f.read_text(encoding="utf-8"))[:40]:
+            out.append((f"ref:{f.stem}:{h[:50].lower()}", f"part of your notes '{f.stem}'", h, None,
+                        "something he wrote down to learn or keep"))
     for line in _phd_lines(agent, today, 21):
         title = re.sub(r"<[^>]+>", "", line).replace("• Apply: ", "")[:160]
         out.append((f"phd:{title[:60].lower()}", "PhD position to apply for", title, None, "deadline soon"))
@@ -462,13 +480,56 @@ def nudge_text(agent, c, today=None):
     return f"Remember your {kind}: “{text}”? {wrote}Do you want to continue it, or shall I close it?"
 
 
+def nudge_plan(cfg, store, day, rng=None):
+    """Today's secret check-in moments: a random count (proactive.checkins) at random minutes inside
+    proactive.checkin_hours, at least 75 minutes apart. Made once a day and kept in the store."""
+    import json as _json, random
+    key = f"nudge:plan:{day}"
+    v = store.get(key)
+    if v:
+        return _json.loads(v)
+    c = {**DEFAULTS, **((cfg or {}).get("proactive") or {})}
+    rng = rng or random.Random()
+    lo, hi = (int(x) for x in c["checkins"])
+    start, end = (int(float(h) * 60) for h in c["checkin_hours"])
+    n, times = rng.randint(lo, max(lo, hi)), []
+    for _ in range(200):
+        if len(times) >= n:
+            break
+        m = rng.randint(start, end)
+        if all(abs(m - t) >= 75 for t in times):
+            times.append(m)
+    plan = {"at": [f"{m // 60:02d}:{m % 60:02d}" for m in sorted(times)], "sent": 0}
+    store.set(key, _json.dumps(plan))
+    return plan
+
+
+def nudge_due(cfg, store, now, rng=None):
+    """True when one of today's moments has come and was not used yet. Moments missed by more than 2 hours (Mac
+    asleep, bot off) are dropped, so they never pile up."""
+    import json as _json
+    plan = nudge_plan(cfg, store, now.date(), rng)
+    hm = now.strftime("%H:%M")
+    passed = [t for t in plan["at"] if t <= hm]
+    if len(passed) <= plan["sent"]:
+        return False
+    t = passed[plan["sent"]]
+    late = (now - now.replace(hour=int(t[:2]), minute=int(t[3:]), second=0, microsecond=0)).total_seconds()
+    plan["sent"] += 1
+    store.set(f"nudge:plan:{now.date()}", _json.dumps(plan))
+    return late <= 2 * 3600
+
+
 def send_nudge(agent, tg=None):
     tg = tg or _tg(agent)
     c = pick_nudge(agent)
     if tg is None or c is None:
         return True
-    icon = {"open task": "✅", "idea": "💡", "goal": "🎯", "client": "🤝", "PhD position to apply for": "🎓"}.get(
-        c[1], "🎹" if c[1].startswith("song") else "🚀" if c[1].startswith("idea for") else "👀")
-    tg.send_styled("Checking in", [("", [_esc(nudge_text(agent, c))])], icon=icon,
+    icon = {"open task": "✅", "idea": "💡", "goal": "🎯", "client": "🤝", "PhD position to apply for": "🎓",
+            "note you saved": "🧠"}.get(c[1], "🎹" if c[1].startswith("song") else "🚀" if c[1].startswith("idea for")
+                                       else "📚" if c[1].startswith("part of") else "👀")
+    import random
+    title = random.choice(("Hey, remember this?", "Random check", "Just noticed", "Quick question", "Looking back"))
+    tg.send_styled(title, [("", [_esc(nudge_text(agent, c))])], icon=icon,
                    footer="Reply here: done, later, or what you did.")
     return True

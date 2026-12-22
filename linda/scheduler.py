@@ -113,8 +113,21 @@ def run_loop(cfg, store, agent):
     print("[scheduler] running")
     tries = {}
     while True:
-        run_due(cfg, store, agent, datetime.datetime.now(), tries)
+        now = datetime.datetime.now()
+        run_due(cfg, store, agent, now, tries)
+        try:
+            from linda.skills import proactive                   # check-ins at random moments of the day
+            if proactive.nudge_due(cfg, store, now):
+                with _topic(agent, "reminders"):
+                    proactive.send_nudge(agent)
+        except Exception as e:
+            print("[scheduler] check-in:", repr(e)[:150])
         time.sleep(30)
+
+
+def _topic(agent, name):
+    from linda.channels.telegram.telegram import topic
+    return topic(getattr(agent, "tg", None), name)
 
 
 def calendar_watch(cfg, agent, cal):

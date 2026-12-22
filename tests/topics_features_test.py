@@ -107,4 +107,29 @@ later = today + datetime.timedelta(days=15)
 assert proactive.pick_nudge(a, later, random.Random(0)) is not None             # after 14 days they come back
 assert proactive.nudge_text(type("X", (), {"providers": []})(), c["task:1"], today).startswith(
     "Remember your open task: “Call Aziz”? You wrote it on 01 December, 21 days ago.")
+# ---- random moments: 1-4 a day inside the hours, 75+ minutes apart, one at a time, missed ones dropped
+for seed in range(30):
+    st = Store()
+    plan = proactive.nudge_plan({}, st, today, random.Random(seed))
+    mins = [int(t[:2]) * 60 + int(t[3:]) for t in plan["at"]]
+    assert 1 <= len(mins) <= 4 and all(600 <= m <= 1290 for m in mins), plan
+    assert all(b - a >= 75 for a, b in zip(mins, mins[1:])), plan
+    assert proactive.nudge_plan({}, st, today) == plan                           # kept for the whole day
+st = Store()
+st.set(f"nudge:plan:{today}", json.dumps({"at": ["11:07", "14:40", "19:52"], "sent": 0}))
+at = lambda h, m: datetime.datetime(2026, 12, 22, h, m)
+assert not proactive.nudge_due({}, st, at(11, 6))
+assert proactive.nudge_due({}, st, at(11, 7)) and not proactive.nudge_due({}, st, at(11, 8))
+assert not proactive.nudge_due({}, st, at(17, 0))                               # 14:40 missed by 2h20: dropped
+assert not proactive.nudge_due({}, st, at(17, 1))
+assert proactive.nudge_due({}, st, at(19, 55)) and not proactive.nudge_due({}, st, at(21, 0))
+off = Store()
+assert proactive.nudge_plan({"proactive": {"checkins": [0, 0]}}, off, today)["at"] == []
+
+# ---- saved notes and topic notes are check-in material too
+a.store.db.execute("CREATE TABLE notes(id INTEGER PRIMARY KEY, text TEXT, ts REAL)")
+a.store.db.execute("INSERT INTO notes(text, ts) VALUES ('My passport expires in 2028', ?)", (now,))
+(tmp / "notes" / "it-course-notes.md").write_text("# IT course\n\n## Week 3: SQL joins\n")
+c = {x[0]: x for x in proactive.nudge_candidates(a, today)}
+assert c["note:1"][2] == "My passport expires in 2028" and "ref:it-course-notes:week 3: sql joins" in c
 print("all topic feature tests passed")
