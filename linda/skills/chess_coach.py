@@ -1235,10 +1235,12 @@ def _shown_new(agent):
 
 def puzzle_queue(agent):
     """-> (repeats due, new ones allowed today, new ones waiting in all). Repeats always come; new ones at most
-    coach_new_per_day a day, the costliest mistakes first."""
+    coach_new_per_day a day, the costliest mistakes first. A puzzle you once solved never comes back:
+    only the ones you missed (or gave up on) are repeated."""
     ensure(agent.store)
     today, k = str(dt.date.today()), kept(agent, "g")
-    base = f"SELECT m.id FROM coach_mistakes m JOIN coach_games g ON g.id=m.game_id WHERE m.puzzle=1 AND m.due <= ? AND {k}"
+    base = (f"SELECT m.id FROM coach_mistakes m JOIN coach_games g ON g.id=m.game_id "
+            f"WHERE m.puzzle=1 AND m.solved=0 AND m.due <= ? AND {k}")
     repeats = [r[0] for r in agent.store.q(base + " AND m.attempts > 0 ORDER BY m.due, m.wc_drop DESC", (today,))]
     fresh = [r[0] for r in agent.store.q(base + " AND m.attempts = 0 ORDER BY m.wc_drop DESC, g.played_at DESC",
                                          (today,))]

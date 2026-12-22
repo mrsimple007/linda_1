@@ -461,6 +461,8 @@ def task_groups(agent, today=None, rows=None):
         elif g["time"] is not None:
             head = f"Until {g['time']:%d.%m.%Y %H:%M} ({str(local_tz(agent.cfg)).split('/')[-1]})"
         else:
-            head = f"{key:%d.%m.%Y} ({key:%a})" + (" · tomorrow" if key == today + datetime.timedelta(days=1) else "")
+            sunday = today + datetime.timedelta(days=6 - today.weekday())
+            head = f"{key:%d.%m.%Y} ({key:%a})" + (" · tomorrow" if key == today + datetime.timedelta(days=1) else
+                                                   " · this week" if key <= sunday else "")
         out.append((head, g["lines"]))
     return out

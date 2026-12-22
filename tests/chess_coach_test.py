@@ -146,8 +146,12 @@ assert row[:3] == (1, 1, 2) and row[3] == str(dt.date.today() + dt.timedelta(day
 assert cc.pending(ag) is None
 assert cc.send_puzzle(ag, tg) is False and "All done" in tg.out[-1][2]      # nothing due until the day after tomorrow
 
-# ---- give up -> due tomorrow
+# ---- a solved puzzle never comes back, even when its date comes
 ag.store.x("UPDATE coach_mistakes SET due=? WHERE played='Nf6'", (str(dt.date.today()),))
+assert cc.send_puzzle(ag, tg) is False and "All done" in tg.out[-1][2]
+
+# ---- give up -> due tomorrow
+ag.store.x("UPDATE coach_mistakes SET solved=0, due=? WHERE played='Nf6'", (str(dt.date.today()),))
 cc.send_puzzle(ag, tg)
 assert cc.telegram_text(ag, tg, "answer") and "The move was" in tg.out[-1][1]
 assert ag.store.q("SELECT interval, due FROM coach_mistakes WHERE played='Nf6'")[0] == \

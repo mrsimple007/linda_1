@@ -11,6 +11,7 @@ Company finance entries still wait for "yes" (FinanceChat). Amounts always come 
 """
 from __future__ import annotations
 
+import datetime
 import difflib
 import json
 import re
@@ -60,6 +61,20 @@ ANSWER_RULES = (
 
 
 # ------------------------------------------------------------------ detection
+_WEEKLY = re.compile(r"\b(weekly\s+plan|plan\s+for\s+(the|this)\s+week|this\s+week'?s?\s+(plan|tasks|goals)|"
+                     r"week(ly)?\s+goals|haftalik|bu\s+hafta|shu\s+hafta|hafta\s+uchun|"
+                     r"на\s+(эту\s+)?неделю|недельн\w*|план\s+на\s+неделю)\b", re.I)
+
+
+def week_deadline(text: str, today=None):
+    """'Weekly plan: …' -> this Sunday (written on a Sunday: next Sunday); None when it is not a weekly plan."""
+    head = "\n".join((text or "").strip().splitlines()[:2])
+    if not _WEEKLY.search(head):
+        return None
+    today = today or datetime.date.today()
+    return today + datetime.timedelta(days=(6 - today.weekday()) or 7)
+
+
 def is_long(text: str) -> bool:
     t = (text or "").strip()
     if not t or t.startswith("/"):
@@ -375,6 +390,11 @@ def handle(agent, tg, text) -> bool:
     if p is None or (not p["items"] and not p["questions"]):
         return False
     print(f"[digest] {len(p['items'])} items, {len(p['questions'])} questions")
+    week = week_deadline(text)
+    if week:                                             # a weekly plan: its tasks are due this Sunday
+        for it in p["items"]:
+            if it["tool"] == "task_add" and not it["args"].get("due"):
+                it["args"]["due"] = str(week)
     brain.tool_log = []
     agent.card_sent = False
     with muted(agent, text):

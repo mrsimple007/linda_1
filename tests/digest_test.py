@@ -67,6 +67,11 @@ WEEK = ("Weekly plan:\n\n• Open instagram profile for simple quizzer and push 
         "• Prep phds for Norway and apply 3 of them")
 assert digest.is_long(WEEK) and digest.is_long("Today:\n1. call the bank about the card\n2. buy milk and bread\n"
                                                 "3. send the invoice to the new client")
+mon, sun = datetime.date(2026, 12, 21), datetime.date(2026, 12, 27)
+assert digest.week_deadline(WEEK, mon) == sun and digest.week_deadline(WEEK, sun) == datetime.date(2027, 1, 3)
+assert digest.week_deadline("План на неделю:\n- a", mon) == sun and digest.week_deadline("Bu hafta:\n- a", mon) == sun
+assert digest.week_deadline("Today:\n- call the bank", mon) is None
+assert digest.week_deadline("Ideas\nline\nline\nthis week I was tired", mon) is None   # only the heading counts
 assert not digest.is_long("- 83000 taxi\n- 12000 coffee") and not digest.is_long("-83000 taxi\n-12000 coffee\n-5000 bus")
 
 # ---- a task keeps a project only when it fits
@@ -138,6 +143,21 @@ assert ag.finance.undone == [1] and not ag.finance.rows
 assert any("nothing was saved" in x or "Reklama" in x for x in out)                       # held entry: nothing yet
 r = ag.finance_chat.handle("yes")                                                           # one yes writes the batch
 assert "Reklama" in r and len(ag.finance.rows) == 1, r
+
+# ---- a weekly plan: its tasks get this Sunday, /tasks shows them as "this week"
+from linda.tools.tasks import task_groups  # noqa: E402
+PLAN["items"] = [{"tool": "task_add", "args": {"title": "Make 2 reels for uzbek europe"}, "label": "Reels"},
+                 {"tool": "task_add", "args": {"title": "Prep phds for Norway", "due": "2027-01-15"}, "label": "PhD"}]
+PLAN["questions"] = []
+assert digest.handle(ag, FakeTG(), WEEK)
+week_end = digest.week_deadline(WEEK)
+due = {r[1]: r[2] for r in ag.store.open_tasks()}
+assert str(due["Make 2 reels for uzbek europe"])[:10] == str(week_end), due
+assert str(due["Prep phds for Norway"])[:10] == "2027-01-15"                 # its own date wins
+heads = [h for h, ls in task_groups(ag) if any("Make 2 reels" in t for t, _ in ls)]
+assert heads and str(week_end.strftime("%d.%m.%Y")) in heads[0], heads
+assert "this week" in heads[0] or week_end == datetime.date.today() + datetime.timedelta(days=1) \
+    or datetime.date.today().weekday() == 6, heads
 
 # ---- an LLM that finds nothing: the normal flow takes the message
 common.llm_text = lambda agent, system, user, temp=0.2: '{"items": [], "questions": []}'
