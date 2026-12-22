@@ -74,10 +74,13 @@ PLAN_SYSTEM = (
     "task -> task_done with its id; finished work with no task -> log_progress. A plan for a later day -> task_add with "
     "the real date in due. Lasting facts about the user -> save_note file=profile; goals -> goals; ideas -> ideas; "
     "decisions -> decisions; feelings and reflections -> journal_add; a long outline, list or schedule to keep as it "
-    "is -> save_reference with the full text. A QUESTION is not an item: put it in questions. Skip greetings and "
-    "chit-chat. Never invent anything that is not in the message.\n"
+    "is -> save_reference with the full text. A QUESTION is not an item: put it in questions. A request to DO something "
+    "now that none of these tools does (set a timer, write a greeting or a message, add a calendar event, send a file, "
+    "a finance or bot report, smart home, look something up) is not an item either: copy it, in his words, into act. "
+    "Skip greetings and chit-chat. Never invent anything that is not in the message.\n"
     'Return ONLY JSON: {{"items": [{{"tool": "task_add", "args": {{"title": "Call Aziz", "due": "2026-12-21"}}, '
-    '"label": "Call Aziz tomorrow"}}], "questions": ["..."], "week_plan": false}}. label = a few words for the user, in their language.'
+    '"label": "Call Aziz tomorrow"}}], "questions": ["..."], "act": ["..."], "week_plan": false}}. label = a few words '
+    'for the user, in their language.'
 )
 
 ANSWER_RULES = (
@@ -312,7 +315,8 @@ def plan(agent, text, llm, where="") -> dict | None:
         label = str(it.get("label") or "").strip()[:120] or _guess_label(tool, args)
         items.append({"tool": tool, "args": args, "label": label})
     qs = [str(q).strip() for q in (obj.get("questions") or []) if str(q).strip()][:10]
-    return {"items": items, "questions": qs, "week_plan": obj.get("week_plan") is True}
+    act = [str(q).strip() for q in (obj.get("act") or []) if str(q).strip()][:10]
+    return {"items": items, "questions": qs, "act": act, "week_plan": obj.get("week_plan") is True}
 
 
 _NUM = re.compile(r"(?<![\d.,])(\d{1,3}(?:[ \u00a0\u202f.,]\d{3})+|\d+(?:[.,]\d+)?)\s*"

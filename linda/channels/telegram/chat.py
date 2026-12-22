@@ -199,7 +199,18 @@ def _free_text(agent, tg, text):
         return _news(agent, tg)
     if in_window:
         agent.plans_until = time.time() + PLANS_WINDOW
-    if _converse(agent, tg, text, in_window):
+    from linda.channels.telegram import understand
+    from linda.channels.telegram.telegram import TOPICS, replied_to, written_in
+    from linda.skills import proactive
+    here, reply = written_in(tg), replied_to()
+    where = "\n".join(x for x in (f"Written in the topic: {TOPICS[here][0]}" if here else "",
+                                   f"Replying to Linda's message: {reply[:1500]}" if reply else "") if x)
+    week = proactive.week_window(agent)                  # replying to the Sunday weekly review
+    hints = " ".join(x for x in ("PLANS_TODAY " + PLAN_HINT if in_window else "",
+                                 proactive.WEEK_HINT if week else "") if x)
+    if understand.handle(agent, tg, text, where, here, hints):
+        if week:
+            proactive.close_week_window(agent)
         return
     # ---- fallback only: every provider is down -> the old classifier ----
     if reference.looks_like_reference(text):          # providers down: never let the classifier cut it to 400 chars

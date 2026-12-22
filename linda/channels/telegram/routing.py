@@ -192,7 +192,8 @@ def _on_text(agent, tg, text, money, topic):
     by_topic = here in ("music", "ideas", "projects", "goals", "reminders", "tasks", "notes") and not t.startswith("/")
     if not getattr(agent, "_fin_pending", None) and (by_topic or digest.is_long(t)) and not TX_ENTRY.match(t):
         from linda.business import clients
-        if not clients.looks_like_client(t) and digest.handle(agent, tg, t, where):   # pasted client cards keep their path
+        from linda.channels.telegram import understand
+        if not clients.looks_like_client(t) and understand.handle(agent, tg, t, where, here):   # client cards: own path
             print(f"[route] {'topic ' + here if by_topic else 'long message'} -> digest ({len(t)} chars)")
             return
     fin = getattr(agent, "finance", None)
