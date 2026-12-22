@@ -587,7 +587,7 @@ def write_letter(agent, what):
     path = _docx(cfg, letter, inst, title)
     return {"path": path, "letter": letter, "check": check, "mismatch": _bullets(sec.get("MISMATCH")),
             "words": len(letter.split()),
-            "title": title, "ref": ref}
+            "title": title, "ref": ref, "link": link}
 
 
 def _docx(cfg, letter, inst, title):
@@ -611,6 +611,12 @@ def _docx(cfg, letter, inst, title):
 HELP = ("/norway: nearest deadlines\n/norway deadlines 10: more of them\n/norway find: scan Jobbnorge and save the "
         "fits to your sheet (add 'at A125' to choose the row)\n/norway letter 117: a motivation letter for sheet row "
         "117 (or a Jobbnorge link, or paste the ad text)")
+
+
+def letter_caption(r):
+    """Caption under the .docx: the position, the length, and where to apply (plain text, Telegram links it)."""
+    cap = f"{r['title'][:200]} ({r['words']} words)"
+    return cap + (f"\nApply: {r['link']}" if r.get("link") else "")
 
 
 def send_letter(tg, letter):
@@ -678,7 +684,7 @@ def telegram_command(agent, tg, rest):
 
         def job():
             r = write_letter(agent, what)
-            tg.send_file(str(r["path"]), caption=f"{r['title'][:200]} ({r['words']} words)")
+            tg.send_file(str(r["path"]), caption=letter_caption(r))
             send_letter(tg, r["letter"])
             sections = []
             if r["mismatch"]:

@@ -182,4 +182,8 @@ tg = TG()
 phd.send_letter(tg, "Dear committee,\n\nI use <b>Python</b> & R.\n")
 assert tg.sent == [("Dear committee,\n\nI use &lt;b&gt;Python&lt;/b&gt; &amp; R.", "Dear committee,\n\nI use <b>Python</b> & R.")]
 
+assert phd.letter_caption({"title": "PhD X", "words": 411, "link": "https://www.jobbnorge.no/en/available-jobs/job/311698"}) \
+    == "PhD X (411 words)\nApply: https://www.jobbnorge.no/en/available-jobs/job/311698"
+assert phd.letter_caption({"title": "PhD X", "words": 411, "link": ""}) == "PhD X (411 words)"
+
 print("all phd tests passed")
