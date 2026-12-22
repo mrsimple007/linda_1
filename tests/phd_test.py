@@ -95,12 +95,13 @@ class Req:
 
 class FakeAPI:
     def __init__(self, rows, corrupt=False):
-        self.data, self.corrupt = [list(r) for r in rows], corrupt
+        self.data, self.corrupt, self.colored = [list(r) for r in rows], corrupt, []
 
     def _rng(self, rng):
         import re
-        m = re.search(r"!A(\d+):[A-Z](\d*)", rng)
-        return int(m[1]), int(m[2]) if m[2] else None
+        m = re.search(r"!([A-Z])(\d+)(?::[A-Z](\d*))?", rng)
+        self.col = ord(m[1]) - 65
+        return int(m[2]), (int(m[3]) if m[3] else None) if m[3] is not None else int(m[2])
 
     def values(self):
         return self
@@ -116,10 +117,11 @@ class FakeAPI:
 
     def update(self, spreadsheetId, range, valueInputOption, body):
         a, _ = self._rng(range)
+        col = self.col
 
         def do():
             for i, v in enumerate(body["values"]):
-                self.data[a - 1 + i][:len(v)] = v
+                self.data[a - 1 + i][col:col + len(v)] = v
             if self.corrupt:
                 self.data[a - 2][0] = "OVERWRITTEN"                    # a bad write hits the row above
         return Req(do)
@@ -127,7 +129,9 @@ class FakeAPI:
     def batchUpdate(self, spreadsheetId, body):
         def do():
             for r in body["requests"]:
-                if "insertDimension" in r:
+                if "repeatCell" in r:
+                    self.colored.append(r["repeatCell"])
+                elif "insertDimension" in r:
                     g = r["insertDimension"]["range"]
                     for _ in range(g["endIndex"] - g["startIndex"]):
                         self.data.insert(g["startIndex"], [""] * 9)
@@ -191,5 +195,53 @@ assert phd.letter_caption({"title": "PhD X", "words": 411, "link": ""}) == \
     "PhD X (411 words)\nDeadline: not found, check the ad"
 assert phd.ad_deadline("Salary...\nApplication deadline: 31.12.2026\n----") == D(2026, 12, 31)
 assert phd.ad_deadline("Søknadsfrist: 10.01.2027") == D(2027, 1, 10) and phd.ad_deadline("no date") is None
+
+# ---- "I applied": status F + yellow A..F, nothing else changes; refuses other statuses
+api = FakeAPI([row("Name"), row("PhD A", "NTNU", "Norway", " 31st December 2026", "https://www.jobbnorge.no/en/available-jobs/job/311698", "", "Fit 3"),
+               row("PhD B", "UiT", "Norway", "", "l", "Expired"), row("PhD C", "", "", "", "l", "Applied - 01.12.2026")])
+s = sheet(api)
+assert s.mark_applied(2, D(2026, 12, 22))[0] == "Applied - 22.12.2026"
+assert api.data[1][:7] == ["PhD A", "NTNU", "Norway", " 31st December 2026",
+                           "https://www.jobbnorge.no/en/available-jobs/job/311698", "Applied - 22.12.2026", "Fit 3"]
+g = api.colored[0]
+assert g["range"] == {"sheetId": 7, "startRowIndex": 1, "endRowIndex": 2, "startColumnIndex": 0, "endColumnIndex": 6}
+assert g["cell"]["userEnteredFormat"]["backgroundColor"] == {"red": 1, "green": 1, "blue": 0}
+assert g["fields"] == "userEnteredFormat.backgroundColor"
+assert s.mark_applied(4)[0] == "already" and len(api.colored) == 1
+for bad in (3, 9):
+    try:
+        s.mark_applied(bad)
+        raise AssertionError("should refuse row %d" % bad)
+    except RuntimeError as e:
+        assert ("Expired" in str(e)) == (bad == 3), e
+assert phd.find_row(api.data, "https://www.jobbnorge.no/en/available-jobs/job/311698") == 2
+assert phd.find_row(api.data, "999999") is None
+for msg, want in (("I applied", None), ("applied", None), ("Applied!", None), ("i have applied", None),
+                  ("applied 113", "113"), ("applied to row 113", "113"), ("topshirdim", None), ("подал", None)):
+    m = phd.APPLIED.match(msg)
+    assert m and m[1] == want, msg
+for msg in ("I applied for a visa yesterday and it was fine", "who applied?", "applied math is hard"):
+    assert not phd.APPLIED.match(msg), msg
+
+
+class Store(dict):
+    def get(self, k):
+        return dict.get(self, k)
+
+    def set(self, k, v):
+        self[k] = v
+
+
+st = Store()
+assert phd.last_letter(st) is None
+phd.remember_letter(st, 113)
+assert phd.last_letter(st) == 113 and phd.last_letter(st, today=datetime.date.today() + datetime.timedelta(days=15)) is None
+
+
+class Agent:
+    store, cfg = Store(), {}
+
+
+assert phd.telegram_text(Agent(), TG(), "I applied") is False                     # no letter yet: normal message
 
 print("all phd tests passed")

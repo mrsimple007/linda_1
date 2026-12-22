@@ -101,6 +101,9 @@ def _service(cfg):
     return build("sheets", "v4", credentials=cr, cache_discovery=False).spreadsheets()
 
 
+APPLIED_YELLOW = {"red": 1, "green": 1, "blue": 0}       # the yellow of the sheet's applied rows
+
+
 class Sheet:
     def __init__(self, cfg):
         p = settings(cfg)
@@ -163,6 +166,107 @@ class Sheet:
             return False, problem + ("; I removed the new rows, the sheet is as before" if restored else
                                      "; I removed the new rows but the sheet still differs, please check it")
         return True, ""
+
+
+    def mark_applied(self, row, day=None):
+        """Status (F) = 'Applied - DD.MM.YYYY' and A..F yellow, the way the sheet marks applications. Only F and the
+        background of A..F change; read back after. -> (status written, title). 'already' when it was applied."""
+        day = day or datetime.date.today()
+        r = self.rows(row, row)[0]
+        if not r[0].strip():
+            raise RuntimeError(f"row {row} of the sheet is empty")
+        old = r[5].strip()
+        if old.lower().startswith("applied"):
+            return "already", r[0].strip(), old
+        if old:
+            raise RuntimeError(f"row {row} already has the status {old!r}, so I left it as it is")
+        status = f"Applied - {day:%d.%m.%Y}"
+        self.api.values().update(spreadsheetId=self.sid, range=self._a1(f"F{row}"), valueInputOption="RAW",
+                                 body={"values": [[status]]}).execute()
+        self.api.batchUpdate(spreadsheetId=self.sid, body={"requests": [{"repeatCell": {
+            "range": {"sheetId": self.gid(), "startRowIndex": row - 1, "endRowIndex": row,
+                      "startColumnIndex": 0, "endColumnIndex": 6},
+            "cell": {"userEnteredFormat": {"backgroundColor": APPLIED_YELLOW}},
+            "fields": "userEnteredFormat.backgroundColor"}}]}).execute()
+        back = self.rows(row, row)[0]
+        if back[5] != status or back[:5] != r[:5] or back[6:] != r[6:]:
+            raise RuntimeError(f"row {row} does not read back as expected, please check it in the sheet")
+        return status, r[0].strip(), old
+
+
+def find_row(rows, what):
+    """Sheet row (1-based) of a Jobbnorge / EURAXESS id or link, else None."""
+    m = re.search(r"(\d{5,7})", what or "")
+    if not m:
+        return None
+    for i, r in enumerate(rows, 1):
+        if re.search(r"(?:jobbnorge\.no/\S*?/|euraxess\.ec\.europa\.eu/jobs/)" + m[1] + r"\b", r[4]):
+            return i
+    return None
+
+
+def letter_row(cfg, what):
+    """The sheet row a '/norway letter …' argument is about, or None (pasted ad text, or not in the sheet)."""
+    w = what.strip()
+    m = re.fullmatch(r"(?:row\s*)?[aA]?(\d{1,4})", w)
+    if m:
+        return int(m[1])
+    if len(w) <= 400 and re.search(r"\d{5,7}", w):
+        try:
+            return find_row(Sheet(cfg).rows(), w)
+        except Exception as e:
+            print("[phd] row lookup:", repr(e)[:120])
+    return None
+
+
+# "I applied", "applied 113", "applied to row 113", "topshirdim", "подал": short messages only
+APPLIED = re.compile(r"^\s*(?:i\s+(?:have\s+|just\s+|already\s+)?)?(?:applied|submitted|topshirdim|подала?)"
+                     r"(?:\s+(?:to|for|it|this|row|the\s+row|one))*\s*[aA]?(\d{1,4})?\s*[.!]*\s*$", re.I)
+LAST_LETTER_DAYS = 14
+
+
+def remember_letter(store, row):
+    if store is not None and row:
+        store.set("phd:last_letter", f"{row} {datetime.date.today()}")
+
+
+def last_letter(store, today=None):
+    """Row of the last letter written (within LAST_LETTER_DAYS), or None."""
+    v = (store.get("phd:last_letter") if store is not None else None) or ""
+    try:
+        row, d = v.split()
+        if ((today or datetime.date.today()) - datetime.date.fromisoformat(d)).days <= LAST_LETTER_DAYS:
+            return int(row)
+    except ValueError:
+        pass
+    return None
+
+
+def mark(agent, tg, row):
+    from linda.channels.telegram.telegram import esc
+    if row is None:
+        return tg.send_styled("Applied", icon="🎓", intro="Which row? Write: applied 113")
+    try:
+        status, title, old = Sheet(agent.cfg).mark_applied(row)
+    except Exception as e:
+        return tg.send_styled("Applied", icon="⚠️", intro=esc(str(e)))
+    if status == "already":
+        return tg.send_styled("Applied", icon="🎓", intro=f"Row {row} ({esc(title[:90])}) is already marked: {esc(old)}.")
+    return tg.send_styled("Applied", icon="✅", intro=f"Row {row}: {esc(title[:120])}\nMarked <b>{esc(status)}</b>, "
+                          "row coloured yellow in the sheet. Good luck!")
+
+
+def telegram_text(agent, tg, text):
+    """Plain 'I applied' after a letter: mark that row. -> True if handled."""
+    m = APPLIED.match(text or "")
+    if not m:
+        return False
+    row = int(m[1]) if m[1] else last_letter(getattr(agent, "store", None))
+    if row is None:
+        return False                                      # no letter to refer to: an ordinary message
+    print(f"[phd] applied -> row {row}")
+    mark(agent, tg, row)
+    return True
 
 
 def known_ids(rows):
@@ -618,7 +722,8 @@ def _docx(cfg, letter, inst, title):
 # ------------------------------------------------------------------ Telegram
 HELP = ("/norway: nearest deadlines\n/norway deadlines 10: more of them\n/norway find: scan Jobbnorge and save the "
         "fits to your sheet (add 'at A125' to choose the row)\n/norway letter 117: a motivation letter for sheet row "
-        "117 (or a Jobbnorge link, or paste the ad text)")
+        "117 (or a Jobbnorge link, or paste the ad text)\n/norway applied 117: mark row 117 as applied (or just write "
+        "'applied' after a letter)")
 
 
 def letter_caption(r, today=None):
@@ -698,6 +803,8 @@ def telegram_command(agent, tg, rest):
 
         def job():
             r = write_letter(agent, what)
+            row = letter_row(agent.cfg, what)
+            remember_letter(getattr(agent, "store", None), row)
             tg.send_file(str(r["path"]), caption=letter_caption(r))
             send_letter(tg, r["letter"])
             sections = []
@@ -706,8 +813,14 @@ def telegram_command(agent, tg, rest):
             if r["check"]:
                 sections.append(("Check before sending", [f"• {esc(x)}" for x in r["check"]]))
             tg.send_styled("Motivation letter", sections, icon="✍️",
-                           intro="Draft only: I never send or submit anything.")
+                           intro="Draft only: I never send or submit anything."
+                                 + (f"\nOnce you have applied, write <b>applied</b> and I mark row {row} in the sheet."
+                                    if row else ""))
         return _background(tg, "Motivation letter", job)
+    if sub in ("applied", "apply", "done"):
+        row = int(words[1].lstrip("aA")) if len(words) > 1 and words[1].lstrip("aA").isdigit() else \
+            last_letter(getattr(agent, "store", None))
+        return mark(agent, tg, row)
     n = 5
     if sub in ("deadlines", "deadline", "next") and len(words) > 1 and words[1].isdigit():
         n = max(1, min(30, int(words[1])))

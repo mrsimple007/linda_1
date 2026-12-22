@@ -143,6 +143,13 @@ def _on_telegram_text(agent, tg, text):
     if which is not None and getattr(agent, "_digest", None):    # "undo 3" / "undo all" after a long message
         print(f"[route] digest undo {which}")
         return tg.send_styled("Undo", icon="↩️", intro="\n".join(digest.undo(agent, which)))
+    if not getattr(agent, "_fin_pending", None):
+        try:
+            from linda.skills import phd
+            if phd.telegram_text(agent, tg, t):              # "I applied" after a /norway letter: mark the sheet row
+                return
+        except Exception as e:
+            print("[phd]", repr(e)[:200])
     if not getattr(agent, "_fin_pending", None) and digest.is_long(t) and not TX_ENTRY.match(t):
         from linda.business import clients
         if not clients.looks_like_client(t) and digest.handle(agent, tg, t):   # pasted client cards keep their path
