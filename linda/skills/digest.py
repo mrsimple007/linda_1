@@ -24,7 +24,7 @@ MIN_CHARS = 20                                   # 2+ lines and at least this lo
 _MONEY_LINE = re.compile(r"^\s*[•*]?\s*[+\-\u2212\u2013\u2014]?\s*\d")   # "-83000 taxi", "83000 taxi"
 UNDO_TTL = 48 * 3600
 TOOLS = ("task_add", "task_done", "log_progress", "save_note", "journal_add", "save_reference", "remember",
-         "add_birthday", "song_add", "practice_log", "client_add", "client_update")
+         "add_birthday", "song_add", "song_status", "practice_log", "client_add", "client_update")
 TABLES = ("tasks", "task_times", "notes", "birthdays", "practice_logs", "songs", "song_meta")
 TEXT_EXT = {".md", ".yaml", ".yml", ".txt"}
 UNDO_CMD = re.compile(r"^\s*(?:undo|bekor qil\w*|qaytar\w*|отмени\w*)\s+"
@@ -32,7 +32,8 @@ UNDO_CMD = re.compile(r"^\s*(?:undo|bekor qil\w*|qaytar\w*|отмени\w*)\s+"
                       re.I)
 ICONS = {"task_add": "➕", "task_done": "☑️", "log_progress": "🛠", "save_note": "📌", "journal_add": "📓",
          "save_reference": "📚", "remember": "📝", "add_birthday": "🎂", "song_add": "🎵", "practice_log": "🎹",
-         "client_add": "🧑‍🎓", "client_update": "🧑‍🎓", "finance_entry": "💰"}
+         "client_add": "🧑‍🎓", "client_update": "🧑‍🎓", "finance_entry": "💰", "song_status": "🎹",
+         "project_ideas": "🚀"}
 
 PLAN_SYSTEM = (
     "You file ONE long message from the user into their personal assistant's memory. Read ALL of it (English, "
@@ -41,6 +42,25 @@ PLAN_SYSTEM = (
     "- finance_entry: money the user spent or received, with the amount they wrote. args: {{\"entry\": \"-83000 "
     "taxi\"}}: - for spending, + for money received, the amount exactly as written, a few words of what it was, and "
     "the word company at the end only if the user says it is for the company/business sheet.\n"
+    "- project_ideas: feature ideas or to-dos for ONE of the user's products (Simple Slides / Simple presentation "
+    "bot, SimpleQuizzer, SimpleStudy, MenVaSen, LingoMatch, Linda...). args: {{\"project\": \"<the file name from "
+    "CONTEXT Projects, or the product's name if it is new>\", \"ideas\": [{{\"text\": \"<the idea, his words>\", "
+    "\"done\": true}}]}}: one entry per idea, done=true when it is marked ✅ / done. A list of ideas under a product "
+    "name is ONE project_ideas item with ALL of its lines, the ✅ ones too (they are kept as done): never task_add for "
+    "them. Use project_ideas only for a product in CONTEXT Projects or one he names as his own product; a brand-new "
+    "app idea is save_note file=ideas ONLY, never project_ideas. Example: 'Simple presentation:\\n1. Make 16:9 ✅\\n2. "
+    "Add hamyon api' -> ONE item {{\"tool\": \"project_ideas\", \"args\": {{\"project\": \"simple-slides-bot\", "
+    "\"ideas\": [{{\"text\": \"Make 16:9\", \"done\": true}}, {{\"text\": \"Add hamyon api\", \"done\": false}}]}}}}. "
+    "A product name followed by a list is ALWAYS its idea list, even when lines are marked ✅: never log_progress or "
+    "task_add for those lines.\n"
+    "Songs: a song from CONTEXT Songs with a stage (want to learn / learning / polishing / learned / paused), like "
+    "'Idea 10 - learning stage', is song_status name=<the title from CONTEXT> status=<the stage>. Never save a song "
+    "stage as an idea, note or task. An idea for a new app or product -> save_note file=ideas. A content idea "
+    "(Instagram reel, post, video) -> save_note file=ideas with text starting 'Content idea: '. A task to practise a "
+    "song is a task WITHOUT a project.\n"
+    "WHERE tells you which topic of the user's Telegram group the message was written in and which of Linda's "
+    "messages it replies to: use it to understand short messages (in Piano/Guitar, lines are about songs; in Ideas, "
+    "they are ideas, and a product's idea list there is still project_ideas; in Projects, about products; in Reminders, a reply about an item usually closes or moves it).\n"
     "Rules: one item per separate thing, never merge two to-dos or two facts. A line listing several to-dos with "
     "commas or 'and' is several tasks; keep its shared prefix in each title (\"Claude - a, b, c\" -> \"Claude - a\", "
     "\"Claude - b\", \"Claude - c\"). A weekday word (dushanba, seshanba, chorshanba, payshanba, juma, shanba, "
@@ -224,7 +244,14 @@ def _context(agent) -> str:
              f"Open tasks: {open_tasks_text(agent)}"]
     proj = Path(agent.data_dir) / "projects"
     if proj.is_dir():
-        parts.append("Projects: " + ", ".join(sorted(p.stem for p in proj.glob("*.md"))[:60]))
+        parts.append("Projects: " + ", ".join(sorted(p.stem for p in proj.glob("*.md") if p.stem != "README")[:60])
+                     + " (Simple presentation / Presentation Maker = simple-slides-bot)")
+    try:
+        songs = agent.store.db.execute("SELECT title, status FROM songs ORDER BY title").fetchall()
+        if songs:
+            parts.append("Songs: " + "; ".join(f"{t} ({s})" for t, s in songs[:120]))
+    except Exception:
+        pass
     try:
         names = [r[0] for r in agent.store.db.execute("SELECT name FROM clients ORDER BY rowid DESC LIMIT 80")]
         if names:
@@ -247,9 +274,10 @@ def _tool_lines() -> str:
     return "\n".join(out)
 
 
-def plan(agent, text, llm) -> dict | None:
+def plan(agent, text, llm, where="") -> dict | None:
     from linda.business.finance import llm_json
-    obj = llm_json(llm, PLAN_SYSTEM.format(tools=_tool_lines()), f"CONTEXT:\n{_context(agent)}\n\nMESSAGE:\n{text}")
+    obj = llm_json(llm, PLAN_SYSTEM.format(tools=_tool_lines()),
+                   f"CONTEXT:\n{_context(agent)}\n\n" + (f"WHERE:\n{where}\n\n" if where else "") + f"MESSAGE:\n{text}")
     if not obj or not isinstance(obj.get("items"), list):
         return None
     from linda.tools.registry import SPEC
@@ -263,6 +291,12 @@ def plan(agent, text, llm) -> dict | None:
             if not entry or not _amount_in(entry, text):
                 continue                                   # an amount the user never wrote: never written
             args = {"entry": entry}
+        elif tool == "project_ideas":
+            ideas = [{"text": str(i.get("text") or "").strip()[:500], "done": i.get("done") is True}
+                     for i in (args.get("ideas") or []) if isinstance(i, dict) and str(i.get("text") or "").strip()]
+            if not ideas or not str(args.get("project") or "").strip():
+                continue
+            args = {"project": str(args["project"]).strip()[:80], "ideas": ideas[:60]}
         elif tool in TOOLS and tool in SPEC:
             allowed = set(SPEC[tool][2] or {}) if len(SPEC[tool]) > 2 and isinstance(SPEC[tool][2], dict) else set()
             args = {k: v for k, v in args.items() if k in allowed and k != "telegram"}
@@ -329,6 +363,42 @@ def _finance(agent, entry, held):
         return f"error: {e}", None
 
 
+PROJECT_ALIASES = {"simplepresentation": "simpleslides", "presentationmaker": "simpleslides",
+                   "simpleslidespresentationmaker": "simpleslides", "quizzer": "simplequizzer", "jarvis": "linda"}
+
+
+def project_file(agent, project):
+    """data/projects/<file>.md for a project name ('Simple Slides', 'simple-slides-bot', 'Simple presentation',
+    'MenVaSen'); a new product gets a new file."""
+    folder = Path(agent.data_dir) / "projects"
+    key = re.sub(r"[^a-z0-9]", "", project.lower())
+    key = next((v for k, v in PROJECT_ALIASES.items() if key.startswith(k)), key)
+    for p in sorted(folder.glob("*.md")) if folder.is_dir() else []:
+        stem = re.sub(r"[^a-z0-9]", "", p.stem.lower())
+        if p.stem.lower() != "readme" and (stem == key or (len(key) >= 5 and (key in stem or stem.replace("bot", "") in key))):
+            return p
+    slug = re.sub(r"[^a-z0-9]+", "-", project.lower()).strip("-") or "project"
+    return folder / f"{slug}.md"
+
+
+def project_ideas(agent, project, ideas):
+    """Appends the ideas to the project's file under '## Ideas' ([x] = done), dated. -> result line."""
+    f = project_file(agent, project)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    text = f.read_text(encoding="utf-8") if f.exists() else f"# {project}\n"
+    lines = [f"- [{'x' if i['done'] else ' '}] {i['text']} ({datetime.date.today():%d.%m.%Y})" for i in ideas]
+    if "\n## Ideas" not in "\n" + text:
+        text = text.rstrip() + "\n\n## Ideas\n"
+    head = text.index("## Ideas")
+    nxt = text.find("\n## ", head + 1)
+    end = len(text) if nxt == -1 else nxt
+    block = text[head:end].rstrip() + "\n" + "\n".join(lines) + "\n"
+    text = text[:head] + block + (text[end:] if nxt != -1 else "")
+    f.write_text(text, encoding="utf-8")
+    done = sum(i["done"] for i in ideas)
+    return f"{len(ideas)} ideas in {f.stem}" + (f" ({done} done)" if done else "")
+
+
 def _client_log_id(agent):
     try:
         r = agent.store.db.execute("SELECT max(id) FROM client_log").fetchone()
@@ -343,6 +413,8 @@ def save(agent, brain, text, items):
         c0 = _client_log_id(agent)
         if it["tool"] == "finance_entry":
             it["result"], it["finance_id"] = _finance(agent, it["args"]["entry"], held)
+        elif it["tool"] == "project_ideas":
+            it["result"] = project_ideas(agent, it["args"]["project"], it["args"]["ideas"])
         else:
             it["result"] = brain._call(it["tool"], it["args"], text) or "done"
         it["changes"] = rec.step()
@@ -390,7 +462,7 @@ def undo(agent, which) -> list:
 
 
 # ------------------------------------------------------------------ Telegram
-def handle(agent, tg, text) -> bool:
+def handle(agent, tg, text, where="") -> bool:
     """True when the long message was handled here; False = let the normal flow take it (LLM down, nothing found)."""
     brain = getattr(agent, "brain", None)
     if brain is None or not getattr(brain, "providers", None):
@@ -399,7 +471,7 @@ def handle(agent, tg, text) -> bool:
     from linda.channels.telegram.news import muted
     from linda.channels.telegram.telegram import esc
     from linda.memory import reference
-    p = plan(agent, text, lambda s, u: llm_text(agent, s, u, temp=0))
+    p = plan(agent, text, lambda s, u: llm_text(agent, s, u, temp=0), where)
     if p is None or (not p["items"] and not p["questions"]):
         return False
     print(f"[digest] {len(p['items'])} items, {len(p['questions'])} questions")
@@ -436,10 +508,11 @@ def handle(agent, tg, text) -> bool:
     lines = []
     for i, it in enumerate(p["items"], 1):
         icon = ICONS.get(it["tool"], "•")
-        where = reference.where_saved(agent, it["tool"], it["args"]) if it["tool"] != "finance_entry" else ""
+        where = reference.where_saved(agent, it["tool"], it["args"]) \
+            if it["tool"] not in ("finance_entry", "project_ideas", "song_status") else ""
         if it.get("ok"):
             tail = f" <i>({esc(where)})</i>" if where else ""
-            if it["tool"] == "finance_entry":
+            if it["tool"] in ("finance_entry", "project_ideas"):
                 tail = f" <i>({esc(str(it['result']))})</i>"
             lines.append(f"{i}. {icon} {esc(it['label'])}{tail}")
         else:

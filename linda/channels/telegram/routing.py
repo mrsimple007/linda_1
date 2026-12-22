@@ -184,10 +184,16 @@ def _on_text(agent, tg, text, money, topic):
                 return
         except Exception as e:
             print("[phd]", repr(e)[:200])
-    if not getattr(agent, "_fin_pending", None) and digest.is_long(t) and not TX_ENTRY.match(t):
+    from linda.channels.telegram.telegram import TOPICS as _TOPICS, replied_to, written_in
+    here, reply = written_in(tg), replied_to()
+    where = "\n".join(x for x in (f"Written in the topic: {_TOPICS[here][0]}" if here else "",
+                                   f"Replying to Linda's message: {reply[:1500]}" if reply else "") if x)
+    # in Piano/Guitar, Ideas, Projects, Goals and Reminders even one line is read by the AI, with the topic as a hint
+    by_topic = here in ("music", "ideas", "projects", "goals", "reminders") and not t.startswith("/")
+    if not getattr(agent, "_fin_pending", None) and (by_topic or digest.is_long(t)) and not TX_ENTRY.match(t):
         from linda.business import clients
-        if not clients.looks_like_client(t) and digest.handle(agent, tg, t):   # pasted client cards keep their path
-            print(f"[route] long message -> digest ({len(t)} chars)")
+        if not clients.looks_like_client(t) and digest.handle(agent, tg, t, where):   # pasted client cards keep their path
+            print(f"[route] {'topic ' + here if by_topic else 'long message'} -> digest ({len(t)} chars)")
             return
     fin = getattr(agent, "finance", None)
     if fin and not getattr(agent, "_fin_pending", None) and not TX_ENTRY.match(t) and not t.startswith("/"):

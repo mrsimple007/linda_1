@@ -42,22 +42,39 @@ ALIAS = {"tasks": "reminders", "practice": "music"}           # older names used
 DEFAULT_TOPIC = "notes"
 
 # what was saved -> topic. Kinds are filing types (idea, task...) or tool names (task_add, save_note...)
-KIND_TOPIC = {"idea": "ideas", "goal": "goals", "task": "reminders", "task_add": "reminders", "task_done": "reminders",
+# Projects = the user's products. A task under another project (driving licence, IT course...) is a reminder.
+PRODUCTS = ("linda", "jarvis", "simplequizzer", "simpleslides", "simplestudy", "simplelearn", "menvasen", "lingomatch",
+            "simplepresentation")
+MUSIC_WORDS = re.compile(r"piano|guitar|pianino|gitara|гитар|пианин|song|qo'?shiq|chord|akkord", re.I)
+KIND_TOPIC = {"song_status": "music", "song_add": "music", "project_ideas": "projects", "idea": "ideas", "goal": "goals", "task": "reminders", "task_add": "reminders", "task_done": "reminders",
               "done": "reminders", "progress": "projects", "log_progress": "projects", "practice_log": "music",
               "finance_entry": "finance", "client_add": "clients", "journal": "notes", "journal_add": "notes",
               "note": "notes", "remember": "notes", "profile": "notes", "save_reference": "notes"}
 PHD_WORDS = re.compile(r"phd|norway|doktor|motivation letter", re.I)
 
 
+def is_product(project):
+    p = re.sub(r"[^a-z]", "", str(project or "").lower())
+    return bool(p) and any(x in p for x in PRODUCTS)
+
+
 def item_topic(kind, args=None):
-    """One saved item -> topic key. save_note goes by its file; a task with a project goes to Projects (PhD ones
-    to PhD)."""
+    """One saved item -> topic key. save_note goes by its file; a task of a product goes to Projects, a piano or
+    guitar task to Piano/Guitar, a PhD one to PhD."""
     args = args or {}
     if kind == "save_note":
         return {"ideas": "ideas", "goals": "goals"}.get(str(args.get("file", "")).lower(), "notes")
     project = str(args.get("project") or "")
-    if kind in ("task", "task_add") and project and project.lower() not in ("general", "none"):
-        return "phd" if PHD_WORDS.search(project) else "projects"
+    words = str(args.get("title") or args.get("text") or "")
+    if kind in ("task", "task_add", "log_progress", "progress"):
+        if MUSIC_WORDS.search(words) or MUSIC_WORDS.search(project):
+            return "music"
+        if PHD_WORDS.search(project):
+            return "phd"
+        if is_product(project):
+            return "projects"
+        if kind in ("log_progress", "progress"):
+            return "notes"
     if kind in ("task", "task_add", "note", "remember") and PHD_WORDS.search(str(args.get("title") or args.get("text") or "")):
         return "phd"
     return KIND_TOPIC.get(kind, "notes")
@@ -96,6 +113,19 @@ def restore(snap):
         yield
     finally:
         _where.origin, _where.topics = old
+
+
+def written_in(tg):
+    """Topic key of the topic the message being handled was written in (None: General or the private chat)."""
+    o = getattr(_where, "origin", None)
+    if not o or not o[1] or not hasattr(tg, "topic_id"):
+        return None
+    return next((k for k in TOPICS if tg.topic_id(k) == o[1]), None)
+
+
+def replied_to():
+    """Text of Linda's message the user is replying to, or ''."""
+    return getattr(_where, "reply", "") or ""
 
 
 def current_topic():
@@ -253,6 +283,8 @@ class Telegram:
         """chat_id (+ message_thread_id) for the next message: the topic asked for, else where the user wrote,
         else the group's General topic, else the private chat."""
         g = self.group_id
+        if g and current_topic() == "general":                           # the group's General, on purpose
+            return {"chat_id": g}
         tid = self.topic_id(current_topic()) if g else None
         if tid:
             return {"chat_id": g, "message_thread_id": tid}
@@ -504,6 +536,9 @@ class Telegram:
                                              else None)
                         else:
                             continue
+                        r = m.get("reply_to_message") or {}
+                        _where.reply = (r.get("text") or r.get("caption") or "") if (r.get("from") or {}).get(
+                            "is_bot") else ""                     # replying to one of Linda's messages
                         doc = m.get("document") or {}
                         if doc and on_file:
                             try:

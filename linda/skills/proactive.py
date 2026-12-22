@@ -364,3 +364,111 @@ def week_window(agent):
 
 def close_week_window(agent):
     agent.store.set(WEEK_KEY, "0")
+
+
+# ---------------------------------------------------------------- 5. check-ins ("you wrote this on ...")
+NUDGE_SYSTEM = (
+    "You are Linda, the user's personal assistant. Like a friend walking by, you noticed ONE thing he wrote down "
+    "earlier. Write 2 or 3 short sentences in English, addressed to him: name the thing, say when he wrote it (use "
+    "the date given, never invent one), suggest one small concrete next step, and ask whether he wants to continue "
+    "it or close it. Plain text, no greeting, no list, no emoji, nothing that is not in the item.")
+NUDGE_SEEN_DAYS = 14
+
+
+def nudge_candidates(agent, today=None):
+    """Everything worth a check-in: [(key, kind, text, written date or None, detail)]."""
+    today = today or datetime.date.today()
+    out = []
+    for r in agent.store.q("SELECT id, title, due, created FROM tasks WHERE status='open'"):
+        made = datetime.date.fromtimestamp(r[3]) if r[3] else None
+        out.append((f"task:{r[0]}", "open task", r[1], made, f"due {r[2]}" if r[2] else "no due date"))
+    for which, kind in (("ideas", "idea"), ("goals", "goal")):
+        for title, added, status in _entries(agent, which):
+            out.append((f"{which}:{title.lower()}", kind, title, added, f"status {status}"))
+    folder = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser() / "projects"
+    for f in sorted(folder.glob("*.md")) if folder.is_dir() else []:
+        for m in re.finditer(r"^- \[ \] (.+?)(?: \((\d\d)\.(\d\d)\.(\d{4})\))?\s*$", f.read_text(encoding="utf-8"), re.M):
+            d = datetime.date(int(m[4]), int(m[3]), int(m[2])) if m[2] else None
+            out.append((f"pidea:{f.stem}:{m[1][:60].lower()}", f"idea for {f.stem}", m[1], d, "not done yet"))
+    try:
+        for r in agent.store.q("SELECT id, title, status, added FROM songs WHERE status IN ('learning','polishing')"):
+            d = datetime.date.fromtimestamp(r[3]) if r[3] else None
+            out.append((f"song:{r[0]}", "song you are " + r[2], r[1], d, f"stage: {r[2]}"))
+    except Exception:
+        pass
+    try:
+        for r in agent.store.q("SELECT id, name, course, comment, updated_ts FROM clients ORDER BY updated_ts DESC LIMIT 30"):
+            d = datetime.date.fromtimestamp(r[4]) if r[4] else None
+            out.append((f"client:{r[0]}", "client", r[1], d, ", ".join(x for x in (r[2], r[3]) if x)[:200] or "no notes"))
+    except Exception:
+        pass
+    for line in _phd_lines(agent, today, 21):
+        title = re.sub(r"<[^>]+>", "", line).replace("• Apply: ", "")[:160]
+        out.append((f"phd:{title[:60].lower()}", "PhD position to apply for", title, None, "deadline soon"))
+    return out
+
+
+def _entries(agent, which):
+    """(title, Added date or None, status) of the active entries in notes/root_<which>.md."""
+    f = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser() / "notes" / f"root_{which}.md"
+    try:
+        text = f.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    out = []
+    for block in re.split(r"(?m)^(?=#{2,3}\s)", text):
+        m = re.match(r"#{2,3}\s+(?:\d+\.\s*)?(.+?)\s*$", block.splitlines()[0]) if block.strip() else None
+        st = ACTIVE.search(block)
+        if not m or not st:
+            continue
+        a = re.search(r"Added:\**\s*(\d{4}-\d\d-\d\d)", block)
+        out.append((m[1], datetime.date.fromisoformat(a[1]) if a else None, st[1]))
+    return out
+
+
+def pick_nudge(agent, today=None, rng=None):
+    """One candidate not shown in the last NUDGE_SEEN_DAYS days: a random kind first, so kinds take turns."""
+    import json as _json, random
+    rng, today = rng or random.Random(), today or datetime.date.today()
+    try:
+        seen = _json.loads(agent.store.get("nudge:seen") or "{}")
+    except ValueError:
+        seen = {}
+    seen = {k: v for k, v in seen.items() if (today - datetime.date.fromisoformat(v)).days < NUDGE_SEEN_DAYS}
+    fresh = [c for c in nudge_candidates(agent, today) if c[0] not in seen]
+    if not fresh:
+        return None
+    group = lambda c: c[0].split(":")[0]                  # task / ideas / goals / pidea / song / client / phd
+    kind = rng.choice(sorted({group(c) for c in fresh}))
+    c = rng.choice([c for c in fresh if group(c) == kind])
+    seen[c[0]] = str(today)
+    agent.store.set("nudge:seen", _json.dumps(seen))
+    return c
+
+
+def nudge_text(agent, c, today=None):
+    today = today or datetime.date.today()
+    key, kind, text, d, detail = c
+    when = f"{d:%d %B %Y} ({(today - d).days} days ago)" if d else "date not recorded"
+    try:
+        from linda.channels.telegram.common import llm_text
+        out = llm_text(agent, NUDGE_SYSTEM, f"Today: {today}\nKind: {kind}\nItem: {text}\nWritten: {when}\n"
+                                            f"Details: {detail}", temp=0.5).strip()
+        if 40 < len(out) < 700:
+            return out
+    except Exception as e:
+        print("[nudge] llm:", repr(e)[:120])
+    wrote = f"You wrote it on {d:%d %B}, {(today - d).days} days ago. " if d else ""
+    return f"Remember your {kind}: “{text}”? {wrote}Do you want to continue it, or shall I close it?"
+
+
+def send_nudge(agent, tg=None):
+    tg = tg or _tg(agent)
+    c = pick_nudge(agent)
+    if tg is None or c is None:
+        return True
+    icon = {"open task": "✅", "idea": "💡", "goal": "🎯", "client": "🤝", "PhD position to apply for": "🎓"}.get(
+        c[1], "🎹" if c[1].startswith("song") else "🚀" if c[1].startswith("idea for") else "👀")
+    tg.send_styled("Checking in", [("", [_esc(nudge_text(agent, c))])], icon=icon,
+                   footer="Reply here: done, later, or what you did.")
+    return True

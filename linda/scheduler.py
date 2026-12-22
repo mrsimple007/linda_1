@@ -6,9 +6,10 @@ JOB_ACTIONS = {"morning": "morning_briefing", "practice": "practice_reminder",
                "evening": "evening_checkin", "birthdays": "birthdays",
                "telegram_morning": "telegram_morning", "reminders": "reminders",
                "client_followups": "client_followups", "weekly_review": "weekly_review",
-               "chess_coach": "chess_coach", "backup": "backup"}
+               "chess_coach": "chess_coach", "backup": "backup", "nudge": "nudge"}
 RETRY = ("telegram_morning", "backup")   # + PROACTIVE: failures are retried on the next pass (30 s)
-PROACTIVE = {"reminders": "send_reminders", "client_followups": "send_followups", "weekly_review": "send_weekly_review"}
+PROACTIVE = {"reminders": "send_reminders", "client_followups": "send_followups", "weekly_review": "send_weekly_review",
+             "nudge": "send_nudge"}
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MAX_TRIES = 5          # telegram_morning: attempts per day (e.g. no internet right after the Mac wakes up)
 
@@ -28,8 +29,8 @@ def due_jobs(jobs, store, now):
         yield j
 
 
-JOB_TOPIC = {"reminders": "reminders", "birthdays": "reminders", "evening_checkin": "reminders",
-             "weekly_review": "goals", "practice_reminder": "music", "client_followups": "clients",
+JOB_TOPIC = {"reminders": "reminders", "nudge": "reminders", "birthdays": "reminders", "evening_checkin": "reminders",
+             "weekly_review": "general", "practice_reminder": "music", "client_followups": "clients",
              "chess_coach": "chess"}            # the rest (morning message, news, backup alerts) goes to Notes
 
 

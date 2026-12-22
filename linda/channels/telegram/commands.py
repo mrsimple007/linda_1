@@ -177,7 +177,7 @@ DIRECT = {"idea": "idea", "goal": "goal", "profile": "profile", "task": "task", 
 
 CMD_TOPIC = {"norway": "phd", "phd": "phd", "tasks": "reminders", "done": "reminders", "plan": "reminders",
              "plans": "reminders", "task": "reminders", "reminders": "reminders", "today": "reminders",
-             "birthdays": "reminders", "review": "goals", "goal": "goals", "idea": "ideas", "note": "notes",
+             "birthdays": "reminders", "review": "general", "goal": "goals", "idea": "ideas", "note": "notes",
              "notes": "notes", "memory": "notes", "journal": "notes", "profile": "notes", "summary": "finance",
              "stats": "projects", "client": "clients", "clients": "clients", "client_undo": "clients",
              "followups": "clients", "chess": "chess", "puzzle": "chess", "songs": "music"}

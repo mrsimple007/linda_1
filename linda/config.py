@@ -52,7 +52,10 @@ DEFAULTS = {
         {"id": "morning", "at": "07:30", "action": "morning_briefing", "grace_h": 2, "enabled": False},
         {"id": "practice", "at": "18:30", "action": "practice_reminder", "grace_h": 3},
         {"id": "evening", "at": "21:30", "action": "evening_checkin", "grace_h": 3},
-        {"id": "backup", "at": "03:00", "action": "backup", "grace_h": 21}],
+        {"id": "backup", "at": "03:00", "action": "backup", "grace_h": 21},
+        {"id": "nudge_1", "at": "11:30", "action": "nudge", "grace_h": 2},
+        {"id": "nudge_2", "at": "16:00", "action": "nudge", "grace_h": 2},
+        {"id": "nudge_3", "at": "20:00", "action": "nudge", "grace_h": 2}],
     "backup": {"dir": "", "keep_daily": 7, "keep_weekly": 4},   # dir "": iCloud Drive/Linda backups, else ~/LindaData/backups
     "birthdays": {"notify": True, "greeting_language": "uz"},
     "phd": {"spreadsheet_id": "", "tab": "Sheet1", "insert_above": "GRADUATE PROGRAMMS", "min_fit": 3},
@@ -83,7 +86,7 @@ def _abs(p):
 JOB_ACTIONS = {"birthdays": "birthdays", "morning": "morning_briefing", "practice": "practice_reminder",
                "evening": "evening_checkin", "telegram_morning": "telegram_morning", "reminders": "reminders",
                "client_followups": "client_followups", "weekly_review": "weekly_review",
-               "chess_coach": "chess_coach", "backup": "backup"}
+               "chess_coach": "chess_coach", "backup": "backup", "nudge": "nudge"}
 
 
 def _fix_schedule(jobs):
@@ -103,6 +106,9 @@ def _fix_schedule(jobs):
         out.append(j)
     if not any(j["action"] == "backup" for j in out):      # backups are on even if config.yaml's schedule predates them
         out.append({"id": "backup", "at": "03:00", "action": "backup", "grace_h": 21})
+    if not any(j["action"] == "nudge" for j in out):       # check-ins in the Reminders topic, three a day
+        out += [{"id": f"nudge_{i}", "at": t, "action": "nudge", "grace_h": 2}
+                for i, t in enumerate(("11:30", "16:00", "20:00"), 1)]
     return out
 
 
