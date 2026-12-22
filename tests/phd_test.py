@@ -319,4 +319,9 @@ assert phd.LETTER_KINDS["Job"][1] == "7b" and "350 to 450" in phd.JOB_LENGTH
 
 assert R("norway 2") == R("Norway row 2") == R("norge 2") == ("Norway", 2) and R("germany 4") == ("Germany", 4)
 assert phd.APPLIED.match("applied norway 2")[1] == "norway 2"
+for msg, want in (("sheet2 2 - applied", "sheet2 2"), ("norway 2 applied", "norway 2"), ("row 117: submitted", "row 117"),
+                  ("germany 4, applied!", "germany 4"), ("117 applied", "117")):
+    m = phd.APPLIED_AFTER.match(msg)
+    assert m and m[1] == want and phd.parse_ref({}, m[1]), msg
+assert not phd.APPLIED_AFTER.match("2026 I applied for a visa")
 print("all phd tests passed")

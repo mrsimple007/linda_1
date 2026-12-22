@@ -298,6 +298,10 @@ APPLIED = re.compile(r"^\s*(?:i\s+(?:have\s+|just\s+|already\s+)?)?(?:applied|su
                      r"(?:\s+(?:to|for|it|this|row|the\s+row|one))*\s*"
                      r"((?:(?:s(?:heet)?\s?[123]|norway|norge|germany|deutschland)\s*(?:row\s*|[-:]\s*)?)?[aA]?"
                      r"\d{1,4})?\s*[.!]*\s*$", re.I)
+# the row first: "norway 2 - applied", "sheet2 2 applied", "row 117: submitted"
+APPLIED_AFTER = re.compile(r"^\s*((?:(?:s(?:heet)?\s?[123]|norway|norge|germany|deutschland)\s*(?:row\s*|[-:]\s*)?|"
+                           r"row\s*)?[aA]?\d{1,4})\s*[-–—:,]?\s*(?:i\s+)?(?:applied|submitted|topshirdim|подала?)"
+                           r"\s*[.!]*\s*$", re.I)
 LAST_LETTER_DAYS = 14
 
 
@@ -337,7 +341,7 @@ def mark(agent, tg, ref):
 
 def telegram_text(agent, tg, text):
     """Plain 'I applied' after a letter: mark that row. -> True if handled."""
-    m = APPLIED.match(text or "")
+    m = APPLIED.match(text or "") or APPLIED_AFTER.match(text or "")
     if not m:
         return False
     row = parse_ref(agent.cfg, m[1]) if m[1] else last_letter(getattr(agent, "store", None), cfg=agent.cfg)
