@@ -98,12 +98,14 @@ class R:
 
 
 T.requests.post = lambda url, data=None, json=None, files=None, timeout=None: (sent.append((url, data or json)), R())[1]
-with T.topic(tg, "tasks"):
-    tg.send("plain words")
+with T.topic(tg, "tasks"):                                                       # Linda on her own (no origin):
+    tg.send("plain words")                                                       # private chat AND the topic
     tg.send_html("<b>x</b>")
-    tg.send_status("working")
+    tg.send_status("working")                                                    # status / typing: one place
     tg.typing()
-assert all(d["chat_id"] == GROUP and d["message_thread_id"] == 11 for _, d in sent), sent
+got = [(u.rsplit("/", 1)[1], d["chat_id"], d.get("message_thread_id")) for u, d in sent]
+assert got == [("sendMessage", OWNER, None), ("sendMessage", GROUP, 11), ("sendMessage", OWNER, None),
+               ("sendMessage", GROUP, 11), ("sendMessage", GROUP, 11), ("sendChatAction", GROUP, 11)], got
 
 # ---- written privately: your message is copied into the topic once, then every answer goes to both places
 sent.clear()

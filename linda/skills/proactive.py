@@ -530,6 +530,8 @@ def send_nudge(agent, tg=None):
                                        else "📚" if c[1].startswith("part of") else "👀")
     import random
     title = random.choice(("Hey, remember this?", "Random check", "Just noticed", "Quick question", "Looking back"))
-    tg.send_styled(title, [("", [_esc(nudge_text(agent, c))])], icon=icon,
-                   footer="Reply here: done, later, or what you did.")
+    row = re.search(r"\brow (\d+)", c[2]) if c[0].startswith("phd:") else None
+    foot = (f"Reply /phd letter and I write the motivation letter (sheet row {row[1]})." if row else
+            "Reply here: done, later, or what you did.")
+    tg.send_styled(title, [("", [_esc(nudge_text(agent, c))])], icon=icon, footer=foot)
     return True

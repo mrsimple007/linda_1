@@ -611,6 +611,27 @@ def _bullets(s):
             if x.strip() and not re.match(r"(none|n/?a|nothing|no (mismatch|issue)s?)\b", x.strip("-*• ").lower())]
 
 
+def target_from_reply(cfg, text, rows=None):
+    """The position a Linda message is about (a check-in, a deadline list, a /norway find result): 'row 233', a
+    Jobbnorge / EURAXESS link, or a sheet title found in the text. -> what /norway letter takes, or None."""
+    text = text or ""
+    m = re.findall(r"\brow (\d{1,4})\b", text)
+    if len(set(m)) == 1:
+        return m[0]
+    links = re.findall(r"https?://\S*(?:jobbnorge\.no|euraxess\.ec\.europa\.eu)\S*", text)
+    if len(set(links)) == 1:
+        return links[0]
+    try:
+        rows = rows if rows is not None else Sheet(cfg).rows()
+    except Exception as e:
+        print("[phd] reply lookup:", repr(e)[:120])
+        return None
+    norm = lambda s: re.sub(r"\W+", " ", s.lower()).strip()
+    t = norm(text)
+    hits = [i for i, r in enumerate(rows, 1) if len(r[0].strip()) > 15 and norm(r[0]) in t]
+    return str(hits[0]) if len(hits) == 1 else None
+
+
 def ad_deadline(text):
     """'Application deadline: 31.12.2026' (or 'Søknadsfrist') in an ad -> date, or None."""
     m = re.search(r"(?:application deadline|deadline for applications?|søknadsfrist)\s*:?\s*([^\n]{6,40})", text or "", re.I)
@@ -811,6 +832,9 @@ def _command(agent, tg, rest):
         return _background(tg, "PhD search", job)
     if sub == "letter":
         what = rest[len(words[0]):].strip()
+        if not what:                                       # "/phd letter" as a reply: the position in that message
+            from linda.channels.telegram.telegram import replied_to
+            what = target_from_reply(agent.cfg, replied_to()) or ""
         if not what:
             return tg.send_styled("Motivation letter", icon="✍️", intro=esc(HELP))
         tg.send_styled("Motivation letter", icon="✍️", intro="Reading the ad and writing the letter, about a minute.")

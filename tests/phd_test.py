@@ -244,4 +244,15 @@ class Agent:
 
 assert phd.telegram_text(Agent(), TG(), "I applied") is False                     # no letter yet: normal message
 
+# ---- "/phd letter" as a reply: which position the replied message is about
+T = phd.target_from_reply
+sheet_rows = [row("Name"), row("PhD Candidate in Marine Cybernetics on AI-based Energy", "NTNU"),
+              row("Doctoral Candidate (PhD Student) — MSCA Employment Contract", "", "Spain")]
+assert T({}, "• Apply: X | NTNU (in 9 days) link row 113", sheet_rows) == "113"
+assert T({}, "see https://www.jobbnorge.no/en/available-jobs/job/311698 now", sheet_rows) == \
+    "https://www.jobbnorge.no/en/available-jobs/job/311698"
+assert T({}, "Hey, remember the Doctoral Candidate (PhD Student) — MSCA Employment Contract in Spain?", sheet_rows) == "3"
+assert T({}, "Your songs: Idea 10", sheet_rows) is None
+assert T({}, "rows: row 113 and row 117", sheet_rows) is None                    # two positions: ask, do not guess
+
 print("all phd tests passed")

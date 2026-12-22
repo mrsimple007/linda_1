@@ -301,10 +301,11 @@ class Telegram:
         return {"chat_id": g, "message_thread_id": tid} if tid else {"chat_id": g or self.chat_id}
 
     def _dests(self):
-        """Every place the next message goes. Written in the private chat: there, AND to the matching topic of the
-        group (Notes when none fits), so the group keeps everything in order. Otherwise just _dest()."""
+        """Every place the next message goes. Written in the private chat, or sent by Linda on her own (reminders,
+        check-ins, the morning message): the private chat AND the matching topic of the group (Notes when none
+        fits). Written in the group: only there."""
         o, g = getattr(_where, "origin", None), self.group_id
-        if not (o and str(o[0]) == str(self.chat_id) and g):
+        if not g or (o and str(o[0]) != str(self.chat_id)):
             return [self._dest()]
         t = current_topic()
         if t == "general":
