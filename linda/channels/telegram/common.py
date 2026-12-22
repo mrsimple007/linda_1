@@ -23,7 +23,8 @@ COMMANDS = [("start", "Meet Linda"), ("today", "News, today's tasks and birthday
             ("deadlines", "Applications: nearest deadlines"), ("norway", "Norway: /norway find = new PhDs and ML/AI jobs"),
             ("germany", "Germany: /germany find = new PhDs and ML/AI jobs"),
             ("letter", "Letter: /letter norway 2, /letter germany 4, a link or a pasted ad"),
-            ("applied", "Mark a row as applied: /applied norway 2"), ("topics", "Group topics: where finance, PhD and task messages go"), ("topics_setup", "Create the missing group topics")]
+            ("applied", "Mark a row as applied: /applied norway 2"),
+            ("result", "Interview / rejected / offer: /result norway 2 interview"), ("topics", "Group topics: where finance, PhD and task messages go"), ("topics_setup", "Create the missing group topics")]
 
 S = {
     "en": {"morning": "Good morning, {user}", "hello": "Hello, {user}", "intro": "Linda is here. Write me today's plans, one per line, and I'll save "

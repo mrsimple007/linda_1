@@ -146,6 +146,14 @@ def _service(cfg):
 
 
 APPLIED_YELLOW = {"red": 1, "green": 1, "blue": 0}       # the yellow of the sheet's applied rows
+GREEN, RED = {"red": 0, "green": 1, "blue": 0}, {"red": 1, "green": 0, "blue": 0}
+# what came back -> (word in the Results column H, row colour), as the sheet already does it
+RESULTS = {"interview": ("Interview", GREEN), "rejected": ("Rejected", RED), "offer": ("Offer", GREEN),
+           "task": ("Task", GREEN)}
+RESULT_WORDS = (("interview", r"interview\w*|intervyu|suhbat\w*|собеседовани\w*"),
+                ("rejected", r"reject\w*|rad etil\w*|rad qilin\w*|отказ\w*|declined"),
+                ("offer", r"offer\w*|taklif\w*|оффер\w*|accepted"),
+                ("task", r"test task|task|topshiriq|тестов\w* задани\w*"))
 
 
 class Sheet:
@@ -239,6 +247,30 @@ class Sheet:
         return True, ""
 
 
+    def mark_result(self, row, result, day=None):
+        """Column H (Results) = 'Interview - DD.MM.YYYY' (or Rejected / Offer / Task) and A..H green or red. Only H
+        and the background change; read back after. -> (text written, title)."""
+        word, colour = RESULTS[result]
+        day = day or datetime.date.today()
+        r = self.rows(row, row)[0]
+        if not r[0].strip():
+            raise RuntimeError(f"row {row} of the sheet is empty")
+        if not self.rows(1, 1)[0][7].strip():                 # the Norway / Germany sheets start without it
+            self.api.values().update(spreadsheetId=self.sid, range=self._a1("H1"), valueInputOption="RAW",
+                                     body={"values": [["Results"]]}).execute()
+        text = f"{word} - {day:%d.%m.%Y}"
+        self.api.values().update(spreadsheetId=self.sid, range=self._a1(f"H{row}"), valueInputOption="RAW",
+                                 body={"values": [[text]]}).execute()
+        self.api.batchUpdate(spreadsheetId=self.sid, body={"requests": [{"repeatCell": {
+            "range": {"sheetId": self.gid(), "startRowIndex": row - 1, "endRowIndex": row,
+                      "startColumnIndex": 0, "endColumnIndex": 8},
+            "cell": {"userEnteredFormat": {"backgroundColor": colour}},
+            "fields": "userEnteredFormat.backgroundColor"}}]}).execute()
+        back = self.rows(row, row)[0]
+        if back[7] != text or back[:7] != r[:7]:
+            raise RuntimeError(f"row {row} does not read back as expected, please check it in the sheet")
+        return text, r[0].strip()
+
     def mark_applied(self, row, day=None):
         """Status (F) = 'Applied - DD.MM.YYYY' and A..F yellow, the way the sheet marks applications. Only F and the
         background of A..F change; read back after. -> (status written, title). 'already' when it was applied."""
@@ -263,6 +295,17 @@ class Sheet:
         if back[5] != status or back[:5] != r[:5] or back[6:] != r[6:]:
             raise RuntimeError(f"row {row} does not read back as expected, please check it in the sheet")
         return status, r[0].strip(), old
+
+
+def result_of(word):
+    w = (word or "").lower().strip()
+    return next((k for k, pat in RESULT_WORDS if re.fullmatch(pat, w)), None)
+
+
+_RW = "|".join(p for _, p in RESULT_WORDS)
+_REFW = r"(?:(?:s(?:heet)?\s?[123]|norway|norge|germany|deutschland)\s*(?:row\s*|[-:]\s*)?|row\s*)?[aA]?\d{1,4}"
+RESULT_MSG = re.compile(rf"^\s*(?:({_REFW})\s*[-–—:,]?\s*({_RW})|({_RW})\s*[-–—:,]?\s*(?:for\s+|at\s+)?({_REFW}))"
+                        r"\s*[.!]*\s*$", re.I)
 
 
 def find_row(rows, what):
@@ -339,8 +382,57 @@ def mark(agent, tg, ref):
                           f"<b>{esc(status)}</b>, row coloured yellow in the sheet. Good luck!")
 
 
+def week_stats(cfg, start, end, sheets=None):
+    """Applications in [start, end] and in total, from the Status (F) and Results (H) columns of every sheet.
+    -> {"applied": [...titles this week], "interview": [...], "rejected": [...], "offer": [...], "total": {...}}"""
+    sheets = sheets if sheets is not None else [_rows_or_empty(cfg, t) for t in tabs(cfg).values()]
+    out = {"applied": [], "interview": [], "rejected": [], "offer": [],
+           "total": {"applied": 0, "interview": 0, "rejected": 0, "offer": 0}}
+    dated = lambda c: parse_deadline((re.search(r"\d{1,2}\.\d{1,2}\.\d{4}", c) or [""])[0])
+    for rows in sheets:
+        for r in rows[1:]:
+            title = r[0].strip()
+            if not title:
+                continue
+            if r[5].strip().lower().startswith("applied"):
+                out["total"]["applied"] += 1
+                d = dated(r[5])
+                if d and start <= d <= end:
+                    out["applied"].append(title)
+            res = result_of(r[7].split("-")[0].strip()) if r[7].strip() else None
+            if res in out["total"]:
+                out["total"][res] += 1
+                d = dated(r[7])
+                if d and start <= d <= end:
+                    out[res].append(title)
+    return out
+
+
+def mark_result(agent, tg, ref, result):
+    from linda.channels.telegram.telegram import esc
+    label = ref_label(agent.cfg, ref)
+    try:
+        text, title = Sheet(agent.cfg, ref[0]).mark_result(ref[1], result)
+    except Exception as e:
+        return tg.send_styled("Result", icon="⚠️", intro=esc(str(e)))
+    icon = {"interview": "🎉", "offer": "🏆", "task": "📝", "rejected": "📭"}[result]
+    tail = {"interview": "Good luck, prepare well!", "offer": "Congratulations!", "task": "You can do it.",
+            "rejected": "On to the next one."}[result]
+    return tg.send_styled("Result", icon=icon, intro=f"{label.capitalize()}: {esc(title[:120])}\nMarked <b>{esc(text)}"
+                                                      f"</b> in the sheet. {tail}")
+
+
 def telegram_text(agent, tg, text):
-    """Plain 'I applied' after a letter: mark that row. -> True if handled."""
+    """Plain 'I applied' after a letter: mark that row; 'norway 3 interview': write the result. -> True if handled."""
+    r = RESULT_MSG.match(text or "")
+    if r:
+        ref, result = parse_ref(agent.cfg, r[1] or r[4]), result_of(r[2] or r[3])
+        if ref and result:
+            print(f"[phd] {result} -> {ref}")
+            from linda.channels.telegram.telegram import topic
+            with topic(tg, "phd"):
+                mark_result(agent, tg, ref, result)
+            return True
     m = APPLIED.match(text or "") or APPLIED_AFTER.match(text or "")
     if not m:
         return False
@@ -1127,7 +1219,9 @@ HELP = ("🔎 /norway find: new PhD positions and ML/AI jobs in Norway (Jobbnorg
         "📅 /deadlines: the nearest open deadlines in all sheets (/deadlines 10 for more)\n"
         "✍️ /letter norway 2: a letter for row 2 of the Norway sheet (/letter germany 4, or /letter 117 for Sheet1), "
         "a link, or a pasted ad. Or reply /letter to any message about a position\n"
-        "✅ /applied norway 2: mark a row as applied (or just write \"applied\" after a letter)")
+        "✅ /applied norway 2: mark a row as applied (or just write \"applied\" after a letter)\n"
+        "🎉 /result norway 2 interview: write what came back (interview, rejected, offer, task), or just "
+        "\"norway 2 interview\"")
 
 
 def _short(text, n=90):
@@ -1185,7 +1279,7 @@ def _background(tg, title, job):
     threading.Thread(target=work, daemon=True).start()
 
 
-COMMANDS = {"letter": "letter", "applied": "applied", "deadlines": "deadlines"}   # /letter 117 = /norway letter 117
+COMMANDS = {"letter": "letter", "applied": "applied", "deadlines": "deadlines", "result": "result"}   # /letter 117 = /norway letter 117
 
 
 def telegram_command(agent, tg, rest, cmd="norway"):
@@ -1257,6 +1351,13 @@ def _command(agent, tg, rest, region="norway"):
             tg.send_file(str(r["path"]), caption=letter_caption(r))   # only the .docx: the checks go to the log
             print("[phd] letter checks:", "; ".join(r["mismatch"] + r["check"])[:1500])
         return _background(tg, "Motivation letter", job)
+    if sub == "result":                                   # /result norway 3 interview
+        m = RESULT_MSG.match(" ".join(words[1:]))
+        ref, result = (parse_ref(agent.cfg, m[1] or m[4]), result_of(m[2] or m[3])) if m else (None, None)
+        if not (ref and result):
+            return tg.send_styled("Result", icon="🎓", intro="Write it like: /result norway 3 interview (or rejected, "
+                                                            "offer, task)")
+        return mark_result(agent, tg, ref, result)
     if sub in ("applied", "apply", "done"):
         row = parse_ref(agent.cfg, " ".join(words[1:])) if len(words) > 1 else \
             last_letter(getattr(agent, "store", None), cfg=agent.cfg)

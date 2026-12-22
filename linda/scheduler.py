@@ -6,7 +6,8 @@ JOB_ACTIONS = {"morning": "morning_briefing", "practice": "practice_reminder",
                "evening": "evening_checkin", "birthdays": "birthdays",
                "telegram_morning": "telegram_morning", "reminders": "reminders",
                "client_followups": "client_followups", "weekly_review": "weekly_review",
-               "chess_coach": "chess_coach", "backup": "backup", "nudge": "nudge"}
+               "chess_coach": "chess_coach", "backup": "backup", "nudge": "nudge",
+               "find_norway": "find_norway", "find_germany": "find_germany"}
 RETRY = ("telegram_morning", "backup")   # + PROACTIVE: failures are retried on the next pass (30 s)
 PROACTIVE = {"reminders": "send_reminders", "client_followups": "send_followups", "weekly_review": "send_weekly_review",
              "nudge": "send_nudge"}
@@ -49,6 +50,13 @@ def _run_job(agent, name):
             print("[scheduler] telegram_morning: Telegram is not configured")
             return True
         return briefing.send_morning(agent, tg) is not False
+    if name in ("find_norway", "find_germany"):           # weekly /norway find and /germany find
+        from linda.skills import phd
+        tg = getattr(agent, "tg", None)
+        if tg is None:
+            return True
+        phd.telegram_command(agent, tg, "find", name.split("_")[1])   # runs in the background, posts the results
+        return True
     if name == "backup":                                   # linda/backup.py: db + data folder, rotated
         from linda import backup
         return backup.job(agent)

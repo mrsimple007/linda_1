@@ -285,6 +285,20 @@ def weekly_review(agent, today=None):
             lines += [f"• {_esc(re.sub(r'~~|\s*-\s*\d{4}$', '', x)[:140])}" for x in items[:3]]
         sections.append(("🛠 Progress", lines))
     try:
+        from linda.skills import phd
+        if (agent.cfg.get("phd") or {}).get("spreadsheet_id"):
+            st = phd.week_stats(agent.cfg, start, end)
+            t = st["total"]
+            lines = [f"Applied this week: <b>{len(st['applied'])}</b>"] + [f"• {_esc(x[:90])}" for x in st["applied"][:8]]
+            lines += [f"{w} this week: <b>{len(st[k])}</b>" + "".join(f"\n• {_esc(x[:90])}" for x in st[k][:5])
+                      for k, w in (("interview", "🎉 Interviews"), ("offer", "🏆 Offers"), ("rejected", "📭 Rejections"))
+                      if st[k]]
+            lines.append(f"<i>All time: {t['applied']} applied, {t['interview']} interviews, {t['offer']} offers, "
+                         f"{t['rejected']} rejections</i>")
+            sections.append(("🎓 Applications", lines))
+    except Exception as e:
+        print("[proactive applications]", repr(e)[:120])
+    try:
         bots = _bots(agent)
     except Exception as e:
         print("[proactive bots]", repr(e)[:120])

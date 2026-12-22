@@ -324,4 +324,27 @@ for msg, want in (("sheet2 2 - applied", "sheet2 2"), ("norway 2 applied", "norw
     m = phd.APPLIED_AFTER.match(msg)
     assert m and m[1] == want and phd.parse_ref({}, m[1]), msg
 assert not phd.APPLIED_AFTER.match("2026 I applied for a visa")
+# ---- results: column H + colour, like the sheet already does; messages in both orders
+api = FakeAPI([row("Name", "University", "Country", "Deadline", "Link", "Status", "Add. info"),
+               row("AKVA LLM", "AKVA", "Norway", "", "l", "Applied - 20.12.2026", "Job · Fit 5")])
+s3 = sheet(api)
+assert s3.mark_result(2, "interview", D(2026, 12, 28)) == ("Interview - 28.12.2026", "AKVA LLM")
+assert api.data[0][7] == "Results" and api.data[1][7] == "Interview - 28.12.2026" and api.data[1][5] == "Applied - 20.12.2026"
+g = api.colored[-1]
+assert g["range"]["endColumnIndex"] == 8 and g["cell"]["userEnteredFormat"]["backgroundColor"] == phd.GREEN
+s3.mark_result(2, "rejected", D(2027, 1, 5))
+assert api.data[1][7] == "Rejected - 05.01.2027" and api.colored[-1]["cell"]["userEnteredFormat"]["backgroundColor"] == phd.RED
+RM = phd.RESULT_MSG
+for msg, ref, res in (("norway 3 interview", "norway 3", "interview"), ("117 rejected", "117", "rejected"),
+                      ("interview germany 5", "germany 5", "interview"), ("norway 2 - offer!", "norway 2", "offer"),
+                      ("germany 4 suhbat", "germany 4", "interview"), ("rad etildi norway 3", "norway 3", "rejected")):
+    m = RM.match(msg)
+    assert m and (m[1] or m[4]) == ref and phd.result_of(m[2] or m[3]) == res, msg
+assert not RM.match("I had an interview today") and not RM.match("rejected")
+st = phd.week_stats({}, D(2026, 12, 21), D(2026, 12, 27), sheets=[[
+    row("Name"), row("A", "", "", "", "", "Applied - 22.12.2026"), row("B", "", "", "", "", "Applied - 01.12.2026", "",
+                                                                       "Interview - 23.12.2026"),
+    row("C", "", "", "", "", "Applied", "", "Rejected")]])
+assert st["applied"] == ["A"] and st["interview"] == ["B"] and st["rejected"] == []
+assert st["total"] == {"applied": 3, "interview": 1, "rejected": 1, "offer": 0}
 print("all phd tests passed")
