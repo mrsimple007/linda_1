@@ -28,8 +28,18 @@ def due_jobs(jobs, store, now):
         yield j
 
 
+JOB_TOPIC = {"reminders": "tasks", "weekly_review": "tasks", "evening_checkin": "tasks", "practice_reminder": "tasks",
+             "client_followups": "clients", "chess_coach": "chess"}     # the rest goes to the group's General topic
+
+
 def _run(agent, name):
-    """True = done (or nothing to retry), False = failed and worth retrying."""
+    """True = done (or nothing to retry), False = failed and worth retrying. Sends go to the job's group topic."""
+    from linda.channels.telegram.telegram import topic
+    with topic(getattr(agent, "tg", None), JOB_TOPIC.get(name)):
+        return _run_job(agent, name)
+
+
+def _run_job(agent, name):
     if name == "telegram_morning":
         from linda.channels.telegram import briefing
         tg = getattr(agent, "tg", None)

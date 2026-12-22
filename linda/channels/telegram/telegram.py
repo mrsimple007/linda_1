@@ -5,7 +5,13 @@ send_html()    HTML-formatted, falls back to plain text if Telegram rejects it
 send_styled()  a "card": title, sections, footer. Sent as a widget only when telegram.widgets is true
 send_pretty()  any text, wrapped in a titled quote block (news, weather, stats...)
 listen()       long-polls your replies; only messages from your own chat id reach the callback
+
+Group with topics (optional): post once in the group and once in each topic; Linda learns the ids
+(data/telegram_topics.json). Then `with topic(tg, "finance"):` sends to the Finance topic. Without a topic, a reply
+goes where you wrote, and anything else goes to the group's General topic (or the private chat without a group).
+Only YOUR messages in the group are read; other members are ignored.
 """
+import contextlib
 import html as _html
 import json
 import os
@@ -15,6 +21,48 @@ import time
 import zlib
 
 import requests
+
+_where = threading.local()        # .topics: stack of topic names; .origin: (chat id, thread id) of the message handled
+
+# topic key -> words that a topic's name may contain (any language Linda's user writes in)
+TOPIC_WORDS = {"finance": ("financ", "money", "moliya", "pul", "финанс", "деньг"),
+               "phd": ("phd", "norway", "academ", "applica", "doktor", "аспиран"),
+               "tasks": ("task", "todo", "to-do", "vazifa", "ish", "задач", "дела"),
+               "clients": ("client", "mijoz", "клиент"),
+               "chess": ("chess", "shaxmat", "шахмат")}
+
+
+@contextlib.contextmanager
+def topic(tg, name):
+    """Messages sent inside go to that topic of the group (when the group and the topic are known). Works on any
+    tg-like object; None or an unknown topic changes nothing."""
+    stack = getattr(_where, "topics", None)
+    if stack is None:
+        stack = _where.topics = []
+    stack.append(name)
+    try:
+        yield
+    finally:
+        stack.pop()
+
+
+def snapshot():
+    """Where this thread is sending now; restore(snap) in another thread sends there too."""
+    return getattr(_where, "origin", None), list(getattr(_where, "topics", None) or [])
+
+
+@contextlib.contextmanager
+def restore(snap):
+    old = getattr(_where, "origin", None), getattr(_where, "topics", None)
+    _where.origin, _where.topics = snap[0], list(snap[1])
+    try:
+        yield
+    finally:
+        _where.origin, _where.topics = old
+
+
+def current_topic():
+    return next((t for t in reversed(getattr(_where, "topics", None) or []) if t), None)
 
 WIDGET_MAX_PACKED = 3800   # server limit is 4096 bytes after zlib level 9; keep a margin
 WIDGET_MAX_RAW = 32768
@@ -109,22 +157,104 @@ def beautify(text):
     return f"<b>{icon} {esc(title)}</b>\n\n" + "\n\n".join(out)
 
 class Telegram:
-    def __init__(self, token, chat_id, widgets=False, api="https://api.telegram.org"):
+    def __init__(self, token, chat_id, widgets=False, api="https://api.telegram.org", topics_file=None, group=None):
         self.token, self.chat_id = token, chat_id
         self.widgets, self.api = widgets, api.rstrip("/")
         self._offset = 0
         self.last_message_id = None      # id of the user's message currently being handled
+        self.topics_file = topics_file   # learned group id and topic ids: {"group": id, "names": {name: thread}}
+        self.fixed = group or {}         # config telegram.group_id / telegram.topics: these win over learned ones
+        self.learned = {"group": None, "names": {}}
+        if topics_file and os.path.exists(topics_file):
+            try:
+                with open(topics_file, encoding="utf-8") as f:
+                    self.learned.update(json.load(f))
+            except Exception as e:
+                print("[telegram] topics file unreadable:", repr(e)[:100])
 
     @classmethod
     def from_env(cls, cfg=None):
         token, chat = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
         if not (token and chat):
             return None
-        widgets = bool(((cfg or {}).get("telegram") or {}).get("widgets"))
-        return cls(token, chat, widgets, os.getenv("TELEGRAM_API", "https://api.telegram.org"))
+        if cfg is None:
+            try:
+                from linda.config import load
+                cfg = load(quiet=True)
+            except Exception:
+                cfg = {}
+        t = (cfg or {}).get("telegram") or {}
+        data = (cfg or {}).get("data_dir")
+        return cls(token, chat, bool(t.get("widgets")), os.getenv("TELEGRAM_API", "https://api.telegram.org"),
+                   topics_file=os.path.join(data, "telegram_topics.json") if data else None,
+                   group={"group": os.getenv("TELEGRAM_GROUP_ID") or t.get("group_id"), "topics": t.get("topics") or {}})
 
     def _url(self, method):
         return f"{self.api}/bot{self.token}/{method}"
+
+    # ---- where a message goes (private chat, or a topic of the group) ----
+    @property
+    def group_id(self):
+        return self.fixed.get("group") or self.learned.get("group")
+
+    def topic_id(self, key):
+        """Thread id for 'finance' / 'phd' / 'tasks'...: from config, else a learned topic whose name matches."""
+        if not key:
+            return None
+        fixed = (self.fixed.get("topics") or {}).get(key)
+        if fixed:
+            return int(fixed)
+        names = self.learned.get("names") or {}
+        words = TOPIC_WORDS.get(key, (key,))
+        for name, tid in names.items():
+            if any(w in name.lower() for w in words):
+                return int(tid)
+        return None
+
+    def _dest(self):
+        """chat_id (+ message_thread_id) for the next message: the topic asked for, else where the user wrote,
+        else the group's General topic, else the private chat."""
+        g = self.group_id
+        tid = self.topic_id(current_topic()) if g else None
+        if tid:
+            return {"chat_id": g, "message_thread_id": tid}
+        o = getattr(_where, "origin", None)
+        if o:
+            return {"chat_id": o[0], **({"message_thread_id": o[1]} if o[1] else {})}
+        return {"chat_id": g or self.chat_id}
+
+    def _save_learned(self):
+        if not self.topics_file:
+            return
+        try:
+            os.makedirs(os.path.dirname(self.topics_file), exist_ok=True)
+            tmp = self.topics_file + ".part"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.learned, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, self.topics_file)
+        except Exception as e:
+            print("[telegram] could not save topics:", repr(e)[:100])
+
+    def learn(self, m):
+        """From the owner's message in a group: the group id, and the topic's name -> thread id."""
+        chat = m.get("chat") or {}
+        changed = False
+        if not self.group_id or str(chat.get("id")) == str(self.learned.get("group")):
+            if self.learned.get("group") != chat.get("id") and not self.fixed.get("group"):
+                self.learned["group"] = chat.get("id")
+                changed = True
+                print(f"[telegram] group learned: {chat.get('title')!r} ({chat.get('id')})")
+        service = m.get("forum_topic_created") or m.get("forum_topic_edited")      # a topic made or renamed
+        created = service or (m.get("reply_to_message") or {}).get("forum_topic_created") or {}
+        thread = m.get("message_thread_id") if (m.get("is_topic_message") or service) else None
+        name = created.get("name")
+        if thread and name and (self.learned["names"].get(name) != thread):
+            self.learned["names"] = {k: v for k, v in self.learned["names"].items() if v != thread}   # renamed
+            self.learned["names"][name] = thread
+            changed = True
+            print(f"[telegram] topic learned: {name!r} -> {thread}")
+        if changed:
+            self._save_learned()
 
     # ---- plain ----------------------------------------------------------
     def send(self, text):
@@ -140,7 +270,7 @@ class Telegram:
             return False
         for i in range(0, len(text), 4000):
             r = requests.post(self._url("sendMessage"),
-                              data={"chat_id": self.chat_id, "text": text[i:i + 4000]}, timeout=20)
+                              data={**self._dest(), "text": text[i:i + 4000]}, timeout=20)
             r.raise_for_status()
         print(f"[telegram] sent {len(text)} chars")
         return True
@@ -148,13 +278,13 @@ class Telegram:
     def send_file(self, path, caption=""):
         with open(path, "rb") as f:
             r = requests.post(self._url("sendDocument"),
-                              data={"chat_id": self.chat_id, "caption": caption},
+                              data={**self._dest(), "caption": caption[:1024]},
                               files={"document": f}, timeout=60)
         r.raise_for_status()
 
     def send_photo(self, photo, caption=""):
         """photo: an https URL (Telegram fetches it) or a local path. Caption in HTML. -> True if sent."""
-        data = {"chat_id": self.chat_id, "caption": caption[:1024], "parse_mode": "HTML"}
+        data = {**self._dest(), "caption": caption[:1024], "parse_mode": "HTML"}
         if str(photo).startswith(("http://", "https://")):
             r = requests.post(self._url("sendPhoto"), data={**data, "photo": photo}, timeout=30)
         else:
@@ -182,7 +312,7 @@ class Telegram:
         try:
             for part in _chunks(body):
                 r = requests.post(self._url("sendMessage"), data={
-                    "chat_id": self.chat_id, "text": part, "parse_mode": "HTML",
+                    **self._dest(), "text": part, "parse_mode": "HTML",
                     "link_preview_options": json.dumps({"is_disabled": True})}, timeout=20)
                 r.raise_for_status()
             print(f"[telegram] sent html, {len(body)} chars")
@@ -194,7 +324,7 @@ class Telegram:
     def send_status(self, text):
         """A short 'working on it' line; returns its message id so it can be deleted when the answer is out."""
         try:
-            r = requests.post(self._url("sendMessage"), data={"chat_id": self.chat_id, "text": text,
+            r = requests.post(self._url("sendMessage"), data={**self._dest(), "text": text,
                                                              "disable_notification": "true"}, timeout=10)
             return (r.json().get("result") or {}).get("message_id")
         except Exception as e:
@@ -208,7 +338,7 @@ class Telegram:
             raise ValueError(f"widget too large ({packed} B packed)")
         # VERIFY the parameter names against the Bot API 10.4 beta (scripts/conformance/test-bot.ts in widget-sandbox)
         r = requests.post(self._url("sendWidget"), json={
-            "chat_id": self.chat_id, "html": doc, "width": 0, "height": 0, "caption": caption[:1024]}, timeout=20)
+            **self._dest(), "html": doc, "width": 0, "height": 0, "caption": caption[:1024]}, timeout=20)
         data = r.json()
         if not data.get("ok"):
             raise RuntimeError(data.get("description", "sendWidget failed"))
@@ -246,22 +376,24 @@ class Telegram:
 
     def typing(self):
         try:
-            requests.post(self._url("sendChatAction"), data={"chat_id": self.chat_id, "action": "typing"}, timeout=5)
+            requests.post(self._url("sendChatAction"), data={**self._dest(), "action": "typing"}, timeout=5)
         except Exception:
             pass
 
     # ---- deleting (used to remove PINs from the chat) -----------------------
-    def delete_message(self, message_id):
+    def delete_message(self, message_id, chat_id=None):
+        chat_id = chat_id or (getattr(_where, "origin", None) or (None,))[0] or self.chat_id
         try:
             requests.post(self._url("deleteMessage"),
-                          data={"chat_id": self.chat_id, "message_id": message_id}, timeout=10)
+                          data={"chat_id": chat_id, "message_id": message_id}, timeout=10)
         except Exception as e:
             print("[telegram] delete failed:", repr(e)[:100])
 
     def delete_later(self, message_id, delay=5):
         """Delete one of the user's messages after `delay` seconds."""
         if message_id:
-            t = threading.Timer(delay, self.delete_message, args=(message_id,))
+            chat = (getattr(_where, "origin", None) or (self.chat_id,))[0]       # the timer thread has no origin
+            t = threading.Timer(delay, self.delete_message, args=(message_id, chat))
             t.daemon = True
             t.start()
 
@@ -288,7 +420,17 @@ class Telegram:
                     for u in r.get("result") or []:
                         self._offset = u["update_id"] + 1
                         m = u.get("message") or {}
-                        if str((m.get("chat") or {}).get("id")) != str(self.chat_id):
+                        chat = m.get("chat") or {}
+                        if str(chat.get("id")) == str(self.chat_id):
+                            _where.origin = (self.chat_id, None)    # private chat: replies stay private
+                        elif chat.get("type") in ("group", "supergroup") and \
+                                str((m.get("from") or {}).get("id")) == str(self.chat_id):
+                            self.learn(m)                           # only YOUR messages in a group count
+                            if str(chat.get("id")) != str(self.group_id):
+                                continue                            # another group you are in: ignored
+                            _where.origin = (chat.get("id"), m.get("message_thread_id") if m.get("is_topic_message")
+                                             else None)
+                        else:
                             continue
                         doc = m.get("document") or {}
                         if doc and on_file:

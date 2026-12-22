@@ -46,7 +46,8 @@ def _typing(tg, status=None):
     short status line, and delete it once the answer is out.
     The lock closes a race: when the answer finishes while the status line is still being sent, the id arrives
     after the cleanup ran, so the thread deletes it itself (it used to stay under the answer)."""
-    stop, sid, lock = threading.Event(), {}, threading.Lock()
+    from linda.channels.telegram.telegram import restore, snapshot
+    stop, sid, lock, where = threading.Event(), {}, threading.Lock(), snapshot()
     def drop(mid):
         if mid and hasattr(tg, "delete_message"):
             try:
@@ -54,6 +55,10 @@ def _typing(tg, status=None):
             except Exception:
                 pass
     def keep():
+        with restore(where):                        # this thread sends where the message came from
+            _keep()
+
+    def _keep():
         n = 0
         while not stop.is_set():
             try:
@@ -85,7 +90,13 @@ _HANDLE_LOCK = threading.RLock()     # a joined long message is delivered from a
 
 def on_telegram_text(agent, tg, text):
     from linda.skills import digest
-    t = digest.join_parts(text.strip(), lambda full: _handle_text(agent, tg, full))
+    from linda.channels.telegram.telegram import restore, snapshot
+    where = snapshot()
+
+    def later(full):                                 # the joined message is handled from a timer thread
+        with restore(where):
+            return _handle_text(agent, tg, full)
+    t = digest.join_parts(text.strip(), later)
     if t is None:
         print(f"[route] part of a long message ({len(text)} chars), waiting for the rest")
         return
@@ -107,6 +118,25 @@ def _handle_text_locked(agent, tg, text):
 
 
 def _on_telegram_text(agent, tg, text):
+    from linda.channels.telegram.telegram import topic
+    fin = _FinanceTopic(agent, tg, topic)
+    return _on_text(agent, tg, text, fin, topic)
+
+
+class _FinanceTopic:
+    """Finance replies go to the Finance topic: used around every finance branch below."""
+    def __init__(self, agent, tg, topic):
+        self.tg, self.topic = tg, topic
+
+    def __enter__(self):
+        self.cm = self.topic(self.tg, "finance")
+        return self.cm.__enter__()
+
+    def __exit__(self, *a):
+        return self.cm.__exit__(*a)
+
+
+def _on_text(agent, tg, text, money, topic):
     from linda.business.finance import amount_first, phone_like
     t = amount_first(_strip_copied_sender(text.strip()))   # 'name company\n+395000' is an entry
     pend = getattr(agent, "_pointer", None)
@@ -126,13 +156,17 @@ def _on_telegram_text(agent, tg, text):
         reply = fc.handle(t)
         if reply is not None:
             print(f"[route] finance_chat answer: {t[:20]!r}")
-            return tg.send_styled("Finance", icon="💰", intro=reply)
+            with money:
+                return tg.send_styled("Finance", icon="💰", intro=reply)
     if fc and fc.awaiting() and not fc.matches(t):      # "no it is for company finance": the LLM reads the answer
         reply = fc.answer(t)
         if reply is not None:
             print(f"[route] finance_chat answer (llm): {t[:40]!r}")
-            return tg.send_styled("Finance", icon="💰", intro=reply)
-    if fin_refine(agent, tg, t):                         # "November" right after a finance question
+            with money:
+                return tg.send_styled("Finance", icon="💰", intro=reply)
+    with money:
+        refined = fin_refine(agent, tg, t)               # "November" right after a finance question
+    if refined:
         print(f"[route] finance follow-up: {t[:40]!r}")
         return
     pend = getattr(agent, "_fin_pending", None)
@@ -142,7 +176,8 @@ def _on_telegram_text(agent, tg, text):
     which = digest.undo_command(t)
     if which is not None and getattr(agent, "_digest", None):    # "undo 3" / "undo all" after a long message
         print(f"[route] digest undo {which}")
-        return tg.send_styled("Undo", icon="↩️", intro="\n".join(digest.undo(agent, which)))
+        with topic(tg, "tasks"):
+            return tg.send_styled("Undo", icon="↩️", intro="\n".join(digest.undo(agent, which)))
     if not getattr(agent, "_fin_pending", None):
         try:
             from linda.skills import phd
@@ -152,7 +187,9 @@ def _on_telegram_text(agent, tg, text):
             print("[phd]", repr(e)[:200])
     if not getattr(agent, "_fin_pending", None) and digest.is_long(t) and not TX_ENTRY.match(t):
         from linda.business import clients
-        if not clients.looks_like_client(t) and digest.handle(agent, tg, t):   # pasted client cards keep their path
+        with topic(tg, "tasks"):
+            done = not clients.looks_like_client(t) and digest.handle(agent, tg, t)   # pasted client cards keep their path
+        if done:
             print(f"[route] long message -> digest ({len(t)} chars)")
             return
     fin = getattr(agent, "finance", None)
@@ -180,14 +217,17 @@ def _on_telegram_text(agent, tg, text):
                 return
         except Exception as e:
             print("[clients]", repr(e)[:200])
-    if finance_gate(agent, tg, t):
+    with money:
+        gated = finance_gate(agent, tg, t)
+    if gated:
         print(f"[route] finance gate: {t[:60]!r}")
         return
     if fc:
-        reply = fc.handle(t)
-        if reply is not None:
-            print(f"[route] finance_chat (entry/undo/summary): {t[:60]!r}")
-            return tg.send_styled("Finance", icon="💰", intro=reply)
+        with money:
+            reply = fc.handle(t)
+            if reply is not None:
+                print(f"[route] finance_chat (entry/undo/summary): {t[:60]!r}")
+                return tg.send_styled("Finance", icon="💰", intro=reply)
     m = re.match(r"^/(\w+)(?:@\w+)?\s*(.*)$", t, re.S)
     if m:
         print(f"[route] command /{m.group(1)}")

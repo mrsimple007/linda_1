@@ -265,7 +265,9 @@ def telegram_text(agent, tg, text):
     if row is None:
         return False                                      # no letter to refer to: an ordinary message
     print(f"[phd] applied -> row {row}")
-    mark(agent, tg, row)
+    from linda.channels.telegram.telegram import topic
+    with topic(tg, "phd"):
+        mark(agent, tg, row)
     return True
 
 
@@ -750,17 +752,26 @@ def _background(tg, title, job):
         return tg.send_styled(title, icon="🎓", intro="I'm still on the last /norway job. I'll message you when it's done.")
 
     def work():
+        from linda.channels.telegram.telegram import topic
         try:
-            job()
+            with topic(tg, "phd"):                        # a new thread: the topic has to be set again here
+                job()
         except Exception as e:
             print("[phd]", repr(e)[:300])
-            tg.send_styled(title, icon="🎓", intro=f"That didn't work: {str(e)[:300]}")
+            with topic(tg, "phd"):
+                tg.send_styled(title, icon="🎓", intro=f"That didn't work: {str(e)[:300]}")
         finally:
             _busy.release()
     threading.Thread(target=work, daemon=True).start()
 
 
 def telegram_command(agent, tg, rest):
+    from linda.channels.telegram.telegram import topic
+    with topic(tg, "phd"):
+        return _command(agent, tg, rest)
+
+
+def _command(agent, tg, rest):
     from linda.channels.telegram.telegram import esc
     words = rest.split()
     sub = words[0].lower() if words else ""
