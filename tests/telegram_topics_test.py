@@ -56,8 +56,8 @@ assert tg3.group_id == -1009 and tg3.topic_id("phd") == 42
 # ---- replies go where the user wrote; the place carries into helper threads
 T._where.origin = (GROUP, 9)
 assert tg._dest() == {"chat_id": GROUP, "message_thread_id": 9}
-with T.topic(tg, "finance"):                                                     # an explicit topic still wins
-    assert tg._dest()["message_thread_id"] == 7
+with T.topic(tg, "finance"):                                                     # written in a topic: stays there
+    assert tg._dest()["message_thread_id"] == 9
 snap, seen = T.snapshot(), {}
 
 

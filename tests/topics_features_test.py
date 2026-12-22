@@ -136,4 +136,9 @@ a.store.db.execute("INSERT INTO notes(text, ts) VALUES ('x@proton.me and passwor
 a.store.db.execute("INSERT INTO notes(text, ts) VALUES ('Card 8600123412341234 for rent', ?)", (now,))
 c = {x[0]: x for x in proactive.nudge_candidates(a, today)}
 assert "note:2" not in c and "note:3" not in c                                  # secrets never become a check-in
+# ---- "add LingoMatch to projects": a project file, never a task; an existing project is left alone
+assert digest.project_add(a, "Lingo Match", "Language exchange app") == "new project: lingo-match"
+assert (tmp / "projects" / "lingo-match.md").read_text() == "# Lingo Match: progress log\n\nLanguage exchange app\n"
+assert digest.project_add(a, "SimpleQuizzer") == "simple-quizzer-bot is already one of your projects"
+assert I("project_add") == "projects"
 print("all topic feature tests passed")

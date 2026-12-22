@@ -33,7 +33,7 @@ UNDO_CMD = re.compile(r"^\s*(?:undo|bekor qil\w*|qaytar\w*|отмени\w*)\s+"
 ICONS = {"task_add": "➕", "task_done": "☑️", "log_progress": "🛠", "save_note": "📌", "journal_add": "📓",
          "save_reference": "📚", "remember": "📝", "add_birthday": "🎂", "song_add": "🎵", "practice_log": "🎹",
          "client_add": "🧑‍🎓", "client_update": "🧑‍🎓", "finance_entry": "💰", "song_status": "🎹",
-         "project_ideas": "🚀"}
+         "project_ideas": "🚀", "project_add": "🚀"}
 
 PLAN_SYSTEM = (
     "You file ONE long message from the user into their personal assistant's memory. Read ALL of it (English, "
@@ -53,6 +53,9 @@ PLAN_SYSTEM = (
     "\"ideas\": [{{\"text\": \"Make 16:9\", \"done\": true}}, {{\"text\": \"Add hamyon api\", \"done\": false}}]}}}}. "
     "A product name followed by a list is ALWAYS its idea list, even when lines are marked ✅: never log_progress or "
     "task_add for those lines.\n"
+    "- project_add: he starts a new project or asks to add a product to his projects ('add LingoMatch to "
+    "projects'). args: {{\"name\": \"LingoMatch\", \"about\": \"<one line, only from his words or CONTEXT>\"}}. "
+    "Never task_add for that.\n"
     "Songs: a song from CONTEXT Songs with a stage (want to learn / learning / polishing / learned / paused), like "
     "'Idea 10 - learning stage', is song_status name=<the title from CONTEXT> status=<the stage>. Never save a song "
     "stage as an idea, note or task. An idea for a new app or product -> save_note file=ideas. A content idea "
@@ -291,6 +294,10 @@ def plan(agent, text, llm, where="") -> dict | None:
             if not entry or not _amount_in(entry, text):
                 continue                                   # an amount the user never wrote: never written
             args = {"entry": entry}
+        elif tool == "project_add":
+            if not str(args.get("name") or "").strip():
+                continue
+            args = {"name": str(args["name"]).strip()[:60], "about": str(args.get("about") or "").strip()[:300]}
         elif tool == "project_ideas":
             ideas = [{"text": str(i.get("text") or "").strip()[:500], "done": i.get("done") is True}
                      for i in (args.get("ideas") or []) if isinstance(i, dict) and str(i.get("text") or "").strip()]
@@ -381,6 +388,17 @@ def project_file(agent, project):
     return folder / f"{slug}.md"
 
 
+def project_add(agent, name, about=""):
+    """A new project file (data/projects/<slug>.md). An existing one is left as it is."""
+    f = project_file(agent, name)
+    about = "" if re.sub(r"\W", "", about.lower()) == re.sub(r"\W", "", name.lower()) else about
+    if f.exists():
+        return f"{f.stem} is already one of your projects"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(f"# {name}: progress log\n\n" + (f"{about}\n" if about else ""), encoding="utf-8")
+    return f"new project: {f.stem}"
+
+
 def project_ideas(agent, project, ideas):
     """Appends the ideas to the project's file under '## Ideas' ([x] = done), dated. -> result line."""
     f = project_file(agent, project)
@@ -415,6 +433,8 @@ def save(agent, brain, text, items):
             it["result"], it["finance_id"] = _finance(agent, it["args"]["entry"], held)
         elif it["tool"] == "project_ideas":
             it["result"] = project_ideas(agent, it["args"]["project"], it["args"]["ideas"])
+        elif it["tool"] == "project_add":
+            it["result"] = project_add(agent, it["args"]["name"], it["args"]["about"])
         else:
             it["result"] = brain._call(it["tool"], it["args"], text) or "done"
         it["changes"] = rec.step()
@@ -517,15 +537,15 @@ def handle(agent, tg, text, where="") -> bool:
     for i, it in enumerate(p["items"], 1):
         icon = ICONS.get(it["tool"], "•")
         where = reference.where_saved(agent, it["tool"], it["args"]) \
-            if it["tool"] not in ("finance_entry", "project_ideas", "song_status") else ""
+            if it["tool"] not in ("finance_entry", "project_ideas", "project_add", "song_status") else ""
         if it.get("ok"):
             tail = f" <i>({esc(where)})</i>" if where else ""
-            if it["tool"] in ("finance_entry", "project_ideas"):
+            if it["tool"] in ("finance_entry", "project_ideas", "project_add"):
                 tail = f" <i>({esc(str(it['result']))})</i>"
             lines.append(f"{i}. {icon} {esc(it['label'])}{tail}")
         else:
             lines.append(f"{i}. ⚠️ {esc(it['label'])}: not saved ({esc(str(it['result'])[:120])})")
-    footer = "Reply undo 3 (or undo 2 5, undo all) to take items back."
+    footer = "Reply undo 3 (or undo 2 5, undo all) to take items back." if any(it.get("ok") for it in p["items"]) else ""
     if held:
         footer = f"Company entries ({len(held)}) wait: reply yes to write them, no to drop them.\n" + footer
     from linda.channels.telegram.telegram import items_topic, topic

@@ -47,7 +47,7 @@ DEFAULT_TOPIC = None                                          # nothing fits: th
 PRODUCTS = ("linda", "jarvis", "simplequizzer", "simpleslides", "simplestudy", "simplelearn", "menvasen", "lingomatch",
             "simplepresentation")
 MUSIC_WORDS = re.compile(r"piano|guitar|pianino|gitara|гитар|пианин|song|qo'?shiq|chord|akkord", re.I)
-KIND_TOPIC = {"song_status": "music", "song_add": "music", "project_ideas": "projects", "idea": "ideas", "goal": "goals", "task": "tasks", "task_add": "tasks", "task_done": "tasks",
+KIND_TOPIC = {"project_add": "projects", "song_status": "music", "song_add": "music", "project_ideas": "projects", "idea": "ideas", "goal": "goals", "task": "tasks", "task_add": "tasks", "task_done": "tasks",
               "done": "tasks", "progress": "projects", "log_progress": "projects", "practice_log": "music",
               "finance_entry": "finance", "client_add": "clients", "journal": "notes", "journal_add": "notes",
               "note": "notes", "remember": "notes", "profile": "notes", "save_reference": "notes"}
@@ -290,6 +290,8 @@ class Telegram:
         o = getattr(_where, "origin", None)
         if o and str(o[0]) == str(self.chat_id):                         # written privately: answered privately
             return {"chat_id": self.chat_id}
+        if o:                                                            # written in the group: answered right there
+            return {"chat_id": o[0], **({"message_thread_id": o[1]} if o[1] else {})}
         if g and current_topic() == "general":                           # the group's General, on purpose
             return {"chat_id": g}
         tid = self.topic_id(current_topic()) if g else None
