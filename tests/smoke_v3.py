@@ -91,7 +91,10 @@ class S2:
 jobs = cfg["schedule"]
 now = datetime.datetime.combine(today, datetime.time(18, 45))
 ids = [j["id"] for j in due_jobs(jobs, S2(), now)]
-print("  due at 18:45 ->", ids); assert ids == ["birthdays", "practice"]     # morning disabled, evening not yet
+print("  due at 18:45 ->", ids)
+# morning disabled, evening not yet; the 03:00 backup is due all day (grace 21 h); the weekly searches only on Monday
+want = ["birthdays", "practice", "backup"] + (["find_norway"] if today.weekday() == 0 else [])
+assert ids == want, ids
 
 print("== semantic search (fake embeddings)")
 VOC = ["fingering", "left", "hand", "piano", "database", "postgres", "sqlite", "driving", "rules"]
@@ -142,7 +145,9 @@ user_cfg.write_text('goals: {driving_test_date: "10/01/2027"}\nschedule:\n  - {i
 c = cfgmod.load(str(user_cfg), quiet=True)
 assert c["goals"]["driving_test_date"] == "2027-01-10" and c["goals"]["instruments"] == ["piano", "guitar"]
 assert [(j["id"], j["action"]) for j in c["schedule"]] == [("morning", "morning_briefing"), ("birthdays", "birthdays"),
-                                                           ("practice", "practice_reminder"), ("evening", "evening_checkin")]
+                                                           ("practice", "practice_reminder"), ("evening", "evening_checkin"),
+                                                           ("backup", "backup"), ("find_norway", "find_norway"),
+                                                           ("find_germany", "find_germany")]   # always added
 cfg["goals"]["driving_test_date"] = "10/01/2027"                       # even a raw, non-ISO value must not crash the planner
 assert any(i.kind == "quiz" for i in build_plan(store, cfg, 30))
 print("ALL OK")
