@@ -175,7 +175,7 @@ def _notes_command(agent, tg, rest):
 DIRECT = {"idea": "idea", "goal": "goal", "profile": "profile", "task": "task", "journal": "journal", "note": "note"}
 
 
-CMD_TOPIC = {"norway": "phd", "phd": "phd", "tasks": "tasks", "done": "tasks", "plan": "tasks",
+CMD_TOPIC = {"norway": "phd", "phd": "phd", "germany": "phd", "letter": "phd", "applied": "phd", "deadlines": "phd", "tasks": "tasks", "done": "tasks", "plan": "tasks",
              "plans": "tasks", "task": "tasks", "reminders": "tasks", "today": "tasks",
              "birthdays": "tasks", "review": "general", "goal": "goals", "idea": "ideas", "note": "notes",
              "notes": "notes", "memory": "notes", "journal": "notes", "profile": "notes", "summary": "finance",
@@ -232,9 +232,9 @@ def _command_in_topic(agent, tg, cmd, rest):
         if cmd == "followups":
             return proactive.send_followups(agent, tg, quiet=False)
         return proactive.send_weekly_review(agent, tg)
-    if cmd in ("norway", "phd"):
+    if cmd in ("norway", "phd", "germany", "letter", "applied", "deadlines"):
         from linda.skills import phd
-        return phd.telegram_command(agent, tg, rest)
+        return phd.telegram_command(agent, tg, rest, cmd)
     if cmd in ("chess", "puzzle"):
         from linda.skills import chess_coach
         return chess_coach.telegram_command(agent, tg, cmd, rest)

@@ -30,7 +30,7 @@ TOPICS = {
     "reminders": ("⏰ Reminders", ("remind", "eslat", "напомин")),          # only the unexpected check-ins
     "tasks": ("✅ Tasks", ("task", "todo", "to-do", "vazifa", "задач")),
     "finance": ("💰 Finance", ("financ", "money", "moliya", "pul", "финанс", "деньг")),
-    "phd": ("🎓 PhD", ("phd", "norway", "academ", "doktor", "аспиран")),
+    "phd": ("🎓 PhD & Jobs", ("phd", "norway", "academ", "doktor", "аспиран", "job")),
     "projects": ("🚀 Projects", ("project", "loyiha", "проект")),
     "clients": ("🤝 Clients", ("client", "mijoz", "клиент")),
     "ideas": ("💡 Ideas", ("idea", "g'oya", "goya", "иде")),

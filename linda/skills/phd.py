@@ -38,31 +38,42 @@ def settings(cfg):
     p.setdefault("insert_above", "GRADUATE PROGRAMMS")
     p.setdefault("min_fit", 3)
     p.setdefault("find_tab", "Sheet2")                    # /norway find writes new positions here
+    p.setdefault("germany_tab", "Sheet3")                 # /germany find writes here
     return p
 
 
-# A row is (tab, number). Sheet1 rows are written as before ("117"); rows of the find tab as "s2-5".
-REF = re.compile(r"(?i)^\s*(?:(s(?:heet)?\s?2)\s*(?:row\s*|[-:#]\s*)?|row\s*|a)?(\d{1,4})\s*$")
+def tabs(cfg):
+    """Sheet number -> tab name: 1 = your main list, 2 = Norway finds, 3 = Germany finds."""
+    p = settings(cfg)
+    return {1: p["tab"], 2: p["find_tab"], 3: p["germany_tab"]}
+
+
+# A row is (tab, number). Sheet1 rows are written as before ("117"); other sheets as "s2-5", "s3-4".
+REF = re.compile(r"(?i)^\s*(?:s(?:heet)?\s?([123])\s*(?:row\s*|[-:#]\s*)?|row\s*|a)?(\d{1,4})\s*$")
 
 
 def parse_ref(cfg, text):
-    """'117', 'row 117', 'A117' -> (main tab, 117); 's2-5', 'sheet2 row 5', 'S2 5' -> (find tab, 5). Else None."""
+    """'117', 'row 117', 'A117' -> (Sheet1, 117); 's2-5', 'sheet2 row 5' -> (Sheet2, 5); 's3-4' -> (Sheet3, 4)."""
     m = REF.match(str(text or ""))
     if not m:
         return None
-    p = settings(cfg)
-    return (p["find_tab"] if m[1] else p["tab"]), int(m[2])
+    return tabs(cfg)[int(m[1] or 1)], int(m[2])
+
+
+def _num(cfg, tab):
+    return next((n for n, t in tabs(cfg).items() if t == tab), 1)
 
 
 def ref_label(cfg, ref):
     tab, row = ref
-    return f"row {row}" if tab == settings(cfg)["tab"] else f"{tab} row {row}"
+    return f"row {row}" if _num(cfg, tab) == 1 else f"{tab} row {row}"
 
 
 def ref_arg(cfg, ref):
-    """What /norway letter and 'applied' take for this row."""
+    """What /letter and /applied take for this row."""
     tab, row = ref
-    return str(row) if tab == settings(cfg)["tab"] else f"s2-{row}"
+    n = _num(cfg, tab)
+    return str(row) if n == 1 else f"s{n}-{row}"
 
 
 def context(cfg, *sections):
@@ -136,6 +147,15 @@ class Sheet:
             raise RuntimeError("phd.spreadsheet_id is not set in config.yaml")
         self.sid, self.tab, self.anchor = p["spreadsheet_id"], tab or p["tab"], p["insert_above"]
         self.api = _service(cfg)
+
+    def ensure(self):
+        """Creates the tab when the spreadsheet does not have it yet (Sheet3 the first time /germany find runs)."""
+        meta = self.api.get(spreadsheetId=self.sid, fields="sheets.properties").execute()
+        if not any(s["properties"]["title"] == self.tab for s in meta["sheets"]):
+            self.api.batchUpdate(spreadsheetId=self.sid, body={"requests": [
+                {"addSheet": {"properties": {"title": self.tab}}}]}).execute()
+            print(f"[phd] created the tab {self.tab}")
+        return self
 
     def append(self, values, header=None):
         """Writes the rows after the last filled row (a header first if the tab is empty), then reads them back.
@@ -254,10 +274,9 @@ def letter_row(cfg, what):
     ref = parse_ref(cfg, w)
     if ref:
         return ref
-    if len(w) <= 400 and re.search(r"\d{5,7}", w):
+    if len(w) <= 400 and re.search(r"\d{5,7}|[0-9a-f-]{36}", w):
         try:
-            p = settings(cfg)
-            for tab in (p["tab"], p["find_tab"]):
+            for tab in tabs(cfg).values():
                 row = find_row(Sheet(cfg, tab).rows(), w)
                 if row:
                     return tab, row
@@ -269,7 +288,7 @@ def letter_row(cfg, what):
 # "I applied", "applied 113", "applied to row 113", "topshirdim", "подал": short messages only
 APPLIED = re.compile(r"^\s*(?:i\s+(?:have\s+|just\s+|already\s+)?)?(?:applied|submitted|topshirdim|подала?)"
                      r"(?:\s+(?:to|for|it|this|row|the\s+row|one))*\s*"
-                     r"((?:s(?:heet)?\s?2\s*(?:row\s*|[-:]\s*)?)?[aA]?\d{1,4})?\s*[.!]*\s*$", re.I)
+                     r"((?:s(?:heet)?\s?[123]\s*(?:row\s*|[-:]\s*)?)?[aA]?\d{1,4})?\s*[.!]*\s*$", re.I)
 LAST_LETTER_DAYS = 14
 
 
@@ -322,6 +341,7 @@ def telegram_text(agent, tg, text):
     return True
 
 
+BA_LINK = r"arbeitsagentur\.de/jobsuche/jobdetail/([\w-]+)"
 NAV_LINK = r"arbeidsplassen\.nav\.no/stillinger/stilling/([0-9a-f-]{36})"
 
 
@@ -334,6 +354,8 @@ def known_ids(rows):
                 ids.add(("jn", m[2]) if m[2] else ("eu", m[4]))
             for m in re.finditer(NAV_LINK, c):
                 ids.add(("nav", m[1]))
+            for m in re.finditer(BA_LINK, c):
+                ids.add(("ba", m[1]))
         if r[0].strip():
             titles.add(_norm(r[0]))
     return ids, titles
@@ -367,6 +389,109 @@ def open_positions(today=None):
                     "department": (j.get("department") or "").strip(), "deadline": dl,
                     "link": JOB_URL.format(j["id"])})
     return sorted(out, key=lambda x: x["deadline"])
+
+
+# ------------------------------------------------------------------ jobs, not only PhDs
+ML_TITLE = re.compile(r"machine[- ]?learning|maskinlæring|data ?scien|dataforsk|\bML\b|\bAI\b|\bKI\b|artificial "
+                      r"intelligence|kunstig intelligens|künstliche intelligenz|\bLLMs?\b|language model|språkmodell|"
+                      r"sprachmodell|deep learning|computer vision|bildverarbeitung|\bNLP\b|natural language|MLOps|"
+                      r"data engineer|research engineer|forskningsingeniør|applied scientist|recommend", re.I)
+PHD_TITLE = re.compile(r"\bph\.?\s?d\b|stipendiat|doktorgrad|doctoral|doktorand|promotion|wissenschaftliche[rn]? "
+                       r"mitarbeiter|research associate", re.I)
+NOT_FOR_HIM = re.compile(r"postdo|werkstudent|praktik|praktikant|internship|\bintern\b|ausbildung|abschlussarbeit|"
+                         r"masterarbeit|bachelorarbeit|master thesis|bachelor thesis|studentische|trainee|"
+                         r"professor|lektor|lecturer|head of|director|teamleiter|teamleder|leiter |lead\b|principal", re.I)
+JOB_TERMS = ("machine learning", "maskinlæring", "data scientist", "artificial intelligence", "kunstig intelligens",
+             "AI engineer", "LLM", "deep learning", "computer vision")
+
+
+def kind_of(title):
+    return "PhD" if PHD_TITLE.search(title or "") else "Job"
+
+
+def jobbnorge_jobs(today=None):
+    """ML / AI / data jobs on Jobbnorge (universities, hospitals, institutes, public sector)."""
+    today = today or datetime.date.today()
+    seen = {}
+    for term in JOB_TERMS:
+        r = requests.get(SEARCH, params={"OrderBy": "Published", "Period": "All", "language": 2, "term": term,
+                                         "page": 1}, headers=_UA, timeout=30)
+        r.raise_for_status()
+        for j in r.json().get("jobs", []):
+            seen[j["id"]] = j
+    out = []
+    for j in seen.values():
+        title = (j.get("title") or "").strip()
+        if not ML_TITLE.search(title) or NOT_FOR_HIM.search(title) or PHD_TITLE.search(title):
+            continue                                      # PhDs come from open_positions
+        dl = parse_deadline(j.get("deadline"))
+        if not dl or dl <= today:
+            continue
+        out.append({"id": str(j["id"]), "kind": "Job", "title": title, "employer": (j.get("employer") or "").strip(),
+                    "department": (j.get("department") or "").strip(), "deadline": dl, "link": JOB_URL.format(j["id"])})
+    return out
+
+
+# ------------------------------------------------------------------ Germany: Bundesagentur für Arbeit
+# The Federal Employment Agency's public job search (https://jobsuche.api.bund.dev): jobs and research posts all
+# over Germany. Searches return titles; the full ad is one more call. German ads rarely give a deadline.
+BA = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service"
+BA_KEY = {"X-API-Key": "jobboerse-jobsuche"}           # the public key the API documents
+BA_TERMS = ("Doktorand Machine Learning", "Doktorand Künstliche Intelligenz", "PhD Machine Learning",
+            "Wissenschaftlicher Mitarbeiter Machine Learning", "Wissenschaftlicher Mitarbeiter KI",
+            "Machine Learning Engineer", "Data Scientist", "AI Engineer", "LLM", "NLP", "Computer Vision", "MLOps",
+            "Deep Learning")
+BA_DAYS = 30
+
+
+def ba_positions(today=None, days=BA_DAYS):
+    today = today or datetime.date.today()
+    seen = {}
+    for term in BA_TERMS:
+        try:
+            r = requests.get(BA + "/pc/v6/jobs", params={"was": term, "size": 100, "page": 1,
+                                                         "veroeffentlichtseit": days, "angebotsart": 1},
+                             headers=BA_KEY, timeout=30)
+            r.raise_for_status()
+        except Exception as e:
+            print("[phd] BA", term, repr(e)[:100])
+            continue
+        for j in r.json().get("ergebnisliste") or []:
+            seen[j.get("referenznummer")] = j
+    out = []
+    for ref, j in seen.items():
+        title = (j.get("stellenangebotsTitel") or "").strip()
+        if not ref or not (ML_TITLE.search(title) or PHD_TITLE.search(title)) or NOT_FOR_HIM.search(title):
+            continue
+        place = ((j.get("stellenlokationen") or [{}])[0].get("adresse") or {}).get("ort", "")
+        out.append({"id": "ba:" + ref, "kind": kind_of(title), "title": title, "employer": (j.get("firma") or "").strip(),
+                    "department": place, "deadline": None, "place": place,
+                    "link": f"https://www.arbeitsagentur.de/jobsuche/jobdetail/{ref}",   # readable again for letters
+                    "apply": j.get("externeURL") or ""})
+    print(f"[phd] BA: {len(seen)} ads, {len(out)} ML/AI or doctoral, no student jobs")
+    return out
+
+
+def ba_text(ref):
+    """The full ad text of one Bundesagentur ad (refnr) -> (text, deadline or None)."""
+    import base64
+    r = requests.get(f"{BA}/pc/v4/jobdetails/{base64.b64encode(ref.encode()).decode()}", headers=BA_KEY, timeout=30)
+    r.raise_for_status()
+    d = r.json()
+    text = "\n\n".join(x for x in (d.get("stellenangebotsTitel"), d.get("firma"), d.get("stellenangebotsBeschreibung"))
+                        if x)
+    return text, ad_deadline(text)
+
+
+def ad_text(j):
+    """(full ad text, reference number) for any found position: Jobbnorge, NAV or Bundesagentur."""
+    if j.get("text"):
+        return j["text"], ""
+    if j["id"].startswith("ba:"):
+        text, dl = ba_text(j["id"][3:])
+        j["deadline"] = j.get("deadline") or dl
+        return text, ""
+    return ad(j["id"])
 
 
 # ------------------------------------------------------------------ NAV (arbeidsplassen.nav.no)
@@ -419,7 +544,8 @@ def nav_positions(store=None, today=None, max_pages=400):
         for it in d.get("items") or []:
             fe = it.get("_feed_entry") or {}
             title = it.get("title") or ""
-            if fe.get("status") == "ACTIVE" and NAV_TITLE.search(title) and "postdo" not in title.lower():
+            if fe.get("status") == "ACTIVE" and (NAV_TITLE.search(title) or ML_TITLE.search(title)) \
+                    and not NOT_FOR_HIM.search(title):
                 hits[fe["uuid"]] = title
             elif fe.get("uuid") in hits and fe.get("status") != "ACTIVE":
                 hits.pop(fe["uuid"])                      # stopped later in the feed
@@ -437,8 +563,9 @@ def nav_positions(store=None, today=None, max_pages=400):
             continue
         if "jobbnorge" in (j["apply"] + j["source"]).lower() or not j["deadline"] or j["deadline"] <= today:
             continue
+        j["kind"] = kind_of(j["title"])
         out.append(j)
-    print(f"[phd] NAV: {pages} pages, {len(hits)} PhD ads, {len(out)} open and not on Jobbnorge")
+    print(f"[phd] NAV: {pages} pages, {len(hits)} PhD or ML/AI ads, {len(out)} open and not on Jobbnorge")
     return sorted(out, key=lambda x: x["deadline"])
 
 
@@ -516,12 +643,14 @@ def screen_titles(agent, jobs):
     keep = []
     for k in range(0, len(jobs), 60):
         batch = jobs[k:k + 60]
-        lines = "\n".join(f"{i}. {j['title']} | {j['employer']} | {j['department']}" for i, j in enumerate(batch))
-        obj = _json(_llm(agent, "You pre-screen PhD positions for one applicant, from the title only.\n" + rules +
+        lines = "\n".join(f"{i}. [{j.get('kind', 'PhD')}] {j['title']} | {j['employer']} | {j['department']}"
+                          for i, j in enumerate(batch))
+        obj = _json(_llm(agent, "You pre-screen PhD positions and jobs for one applicant, from the title only.\n" + rules +
                          '\nReturn ONLY JSON {"keep": [numbers]}: every position that could score 3 or more once the '
-                         "ad is read: machine learning, AI, data, NLP, vision, imaging or signal processing must be "
-                         "part of the topic. Drop pure physics, chemistry, mechanics, combustion, fluid flow, materials "
-                         "and the skip fields. When the title names an ML-type method, keep it.", lines))
+                         "ad is read: machine learning, AI, LLMs, data science, NLP, vision, MLOps, imaging or signal "
+                         "processing must be part of the work. Drop pure physics, chemistry, mechanics, combustion, "
+                         "fluid flow, materials, the skip fields, sales, management and non-technical jobs. When the "
+                         "title names an ML-type method or role, keep it.", lines))
         nums = obj.get("keep")
         if not isinstance(nums, list):
             keep += batch                                 # the model failed: read them all rather than lose one
@@ -531,48 +660,79 @@ def screen_titles(agent, jobs):
 
 
 def score(agent, job, text):
-    obj = _json(_llm(agent, "You score one PhD position for one applicant after reading the full ad.\n" +
-                     context(agent.cfg, "2", "3") +
+    obj = _json(_llm(agent, "You score one position (a PhD position or a job) for one applicant after reading the full "
+                     "ad.\n" + context(agent.cfg, "2", "3") +
                      '\nReturn ONLY JSON {"fit": 0-5, "reason": "at most 8 words, what matches", "risks": ["a '
-                     'required degree, grade, language or skill he does not have, in a few words"], "phd": true}. '
-                     "fit 0 = skip. risks only from the ad's required criteria.",
+                     'required degree, grade, language, years of experience or skill he does not have, in a few '
+                     'words"], "kind": "PhD" or "Job" or "other"}. fit 0 = skip; kind other (postdoc, internship, '
+                     "student job, thesis, professorship, not a real position) = skip. risks only from the ad's "
+                     "required criteria.",
                      f"{job['title']}\n{job['employer']}, {job['department']}\n\n{text[:5000]}"))
     try:
         fit = int(obj["fit"])
     except (KeyError, TypeError, ValueError):
         return None                                       # no answer (AI busy): unscored, never "skip"
-    if obj.get("phd") is False:
+    if str(obj.get("kind", "")).lower() == "other" or obj.get("phd") is False and not obj.get("kind"):
         fit = 0
+    if str(obj.get("kind", "")).lower() in ("phd", "job"):
+        job["kind"] = "PhD" if str(obj["kind"]).lower() == "phd" else "Job"
     risks = [str(x).strip() for x in (obj.get("risks") or []) if str(x).strip()][:3]
     return fit, str(obj.get("reason") or "").strip()[:80], risks
 
 
 # ------------------------------------------------------------------ Job A: find and save
-def find(agent, at=None, progress=print):
-    cfg, today = agent.cfg, datetime.date.today()
-    p = settings(cfg)
-    sheet = Sheet(cfg)
-    rows = sheet.rows()
-    target = sheet if at else Sheet(cfg, p["find_tab"])      # "find at A125": the main tab, as before
-    rows2 = target.rows() if not at else []
-    ids, titles = known_ids(rows + rows2)
-    jobs = open_positions(today)
+MAX_READ = 40                                             # ads read and scored per run (free AI limits)
+REGIONS = {"norway": {"country": "Norway", "tab": 2, "sources": "Jobbnorge and NAV"},
+           "germany": {"country": "Germany", "tab": 3, "sources": "the Bundesagentur für Arbeit"}}
+
+
+def region_positions(agent, region, today):
+    """Every open position of the region, PhDs and jobs. -> (jobs, how many from each source)."""
+    if region == "germany":
+        jobs = ba_positions(today)
+        return jobs, {"Bundesagentur": len(jobs)}
+    jobs = [{**j, "kind": "PhD"} for j in open_positions(today)]
+    counts = {"Jobbnorge PhD": len(jobs)}
+    try:
+        more = jobbnorge_jobs(today)
+    except Exception as e:
+        print("[phd] Jobbnorge jobs failed:", repr(e)[:150])
+        more = []
+    jobs += more
+    counts["Jobbnorge jobs"] = len(more)
     try:
         nav = nav_positions(getattr(agent, "store", None), today)
     except Exception as e:
         print("[phd] NAV scan failed:", repr(e)[:150])
         nav = []
-    nav = [j for j in nav if _norm(j["title"]) not in {_norm(x["title"]) for x in jobs}]
-    jobs += nav
-    key = lambda j: ("nav", j["id"][4:]) if j["id"].startswith("nav:") else ("jn", j["id"])
+    have = {_norm(x["title"]) for x in jobs}
+    nav = [j for j in nav if _norm(j["title"]) not in have]
+    counts["NAV"] = len(nav)
+    return jobs + nav, counts
+
+
+def find(agent, at=None, progress=print, region="norway"):
+    cfg, today = agent.cfg, datetime.date.today()
+    reg = REGIONS[region]
+    sheet = Sheet(cfg)
+    rows = sheet.rows()
+    target = sheet if at else Sheet(cfg, tabs(cfg)[reg["tab"]]).ensure()   # "find at A125": the main tab, as before
+    others = [r for n, t in tabs(cfg).items() if n != 1 for r in _rows_or_empty(cfg, t)]
+    ids, titles = known_ids(rows + others)
+    jobs, counts = region_positions(agent, region, today)
+    key = lambda j: (("nav", j["id"][4:]) if j["id"].startswith("nav:") else ("ba", j["id"][3:])
+                     if j["id"].startswith("ba:") else ("jn", j["id"]))
     new = [j for j in jobs if key(j) not in ids and _norm(j["title"]) not in titles]
-    progress(f"{len(jobs) - len(nav)} open PhD positions on Jobbnorge and {len(nav)} more on NAV, {len(new)} not in "
-             "your sheet yet. Reading the likely fits…")
+    where = ", ".join(f"{n} {k}" for k, n in counts.items())
+    progress(f"{len(jobs)} open positions in {reg['country']} ({where}), {len(new)} not in your sheets yet. "
+             "Reading the likely fits…")
     cand = screen_titles(agent, new)
+    later = max(0, len(cand) - MAX_READ)                  # not read this time: still new, so the next run reads them
+    cand = sorted(cand, key=lambda j: (j["deadline"] or datetime.date.max))[:MAX_READ]
     kept, unscored = [], []
     for j in cand:
         try:
-            text, ref = (j["text"], "") if j.get("text") else ad(j["id"])
+            text, ref = ad_text(j)
         except Exception as e:
             print("[phd] ad", j["id"], repr(e)[:120])
             continue
@@ -587,23 +747,29 @@ def find(agent, at=None, progress=print):
             print(f"[phd] could not score: {j['title'][:70]}")
             continue
         fit, reason, risks = got
-        print(f"[phd] fit {fit}: {j['title'][:70]}")
+        print(f"[phd] fit {fit} ({j.get('kind')}): {j['title'][:70]}")
         if fit >= settings(cfg)["min_fit"]:
             kept.append({**j, "fit": fit, "reason": reason, "risks": risks, "ref": ref})
-    kept.sort(key=lambda j: j["deadline"])
+    kept.sort(key=lambda j: (j["deadline"] or datetime.date.max))
     result = {"scanned": len(jobs), "new": len(new), "read": len(cand), "kept": kept, "row": None, "problem": "",
-              "tsv": None, "unscored": unscored}
+              "tsv": None, "unscored": unscored, "later": later, "counts": counts, "country": reg["country"]}
     if not kept:
         return result
     values = []
     for j in kept:
-        info = f"Fit {j['fit']} - {j['reason']}" if j["reason"] else f"Fit {j['fit']}"
-        days = (j["deadline"] - today).days
-        if days <= 7:
-            info += f". Deadline in {days} days"
+        info = f"{j.get('kind', 'PhD')} · Fit {j['fit']}" + (f" - {j['reason']}" if j["reason"] else "")
+        if j["deadline"]:
+            days = (j["deadline"] - today).days
+            if days <= 7:
+                info += f". Deadline in {days} days"
+        else:
+            info += ". No deadline stated"
+        if j.get("place"):
+            info += f". {j['place']}"
         if j["risks"]:
             info += ". ⚠️ " + "; ".join(j["risks"])
-        values.append([j["title"], short_uni(j["employer"]), "Norway", sheet_date(j["deadline"]), j["link"], "", info])
+        values.append([j["title"], short_uni(j["employer"]), reg["country"],
+                       sheet_date(j["deadline"]) if j["deadline"] else "", j["link"], "", info])
     start = at
     try:
         if at:
@@ -624,20 +790,24 @@ def find(agent, at=None, progress=print):
 
 
 # ------------------------------------------------------------------ Job B: deadlines
-def deadlines(cfg, n=5, today=None, rows=None, rows2=None):
-    """Open positions (no status, deadline not past) from the main tab and the find tab, soonest first."""
+def _rows_or_empty(cfg, tab):
+    try:
+        return Sheet(cfg, tab).rows()
+    except Exception as e:                                # a tab that does not exist yet
+        print(f"[phd] {tab}:", repr(e)[:100])
+        return []
+
+
+def deadlines(cfg, n=5, today=None, rows=None, rows2=None, rows3=None):
+    """Open positions (no status, deadline not past) from all three sheets, soonest first."""
     today = today or datetime.date.today()
-    p = settings(cfg)
+    t = tabs(cfg)
     if rows is None:
-        rows = Sheet(cfg).rows()
-        try:
-            rows2 = Sheet(cfg, p["find_tab"]).rows()
-        except Exception as e:                            # no Sheet2 yet: the main tab alone
-            print("[phd] find tab:", repr(e)[:100])
+        rows, rows2, rows3 = Sheet(cfg).rows(), _rows_or_empty(cfg, t[2]), _rows_or_empty(cfg, t[3])
     out = []
-    for tab, rs in ((p["tab"], rows), (p["find_tab"], rows2 or [])):
+    for tab, rs in ((t[1], rows), (t[2], rows2 or []), (t[3], rows3 or [])):
         _open_rows(rs, tab, today, out)
-    out.sort(key=lambda x: (x["date"], x["tab"] != p["tab"], x["row"]))
+    out.sort(key=lambda x: (x["date"], _num(cfg, x["tab"]), x["row"]))
     if len(out) > n:
         last = out[n - 1]["date"]
         out = [x for x in out if x["date"] <= last]       # a tie on the last date comes along
@@ -706,26 +876,36 @@ def unknown_numbers(letter, facts, ad_text):
                   and not re.fullmatch(r"(19|20)\d\d", x.rstrip(".,")))
 
 
+PHD_LENGTH = ("Length: 700 to 800 words. Opening about 80 words, the research paragraph about 110 words, the "
+              "current-work paragraph about 90 words, each numbered item 60 to 80 words in three or four sentences (what "
+              "the ad asks for, in its words; what he did, with names and numbers; why that is directly relevant to this "
+              "project), closing about 60 words.")
+JOB_LENGTH = ("Length: 350 to 450 words. It is a job, not a PhD: follow section 7b, no research-plan language. Opening "
+              "about 60 words, one paragraph on his most relevant work about 100 words, three numbered items 50 to 70 "
+              "words each (what the role asks for, in its words; what he did, with names and numbers; why it matters "
+              "for this team), closing about 40 words.")
+LETTER_KINDS = {"PhD": ("PhD motivation letter", "7", PHD_LENGTH, (650, 800)),
+                "Job": ("job cover letter", "7b", JOB_LENGTH, (330, 480))}
+
+
 LETTER_SYS = (
-    "You write one PhD motivation letter for Muslimbek. Facts, structure and writing rules:\n\n{ctx}\n\n"
+    "You write one {what} for Muslimbek. Facts, structure and writing rules:\n\n{ctx}\n\n"
     "Use ONLY facts from section 2. A fact the letter needs that is not there goes in [square brackets] and in "
     "CHECK. Never claim a skill from the 'never claim' list. Every requirement of the ad he does not meet goes in "
     "MISMATCH (not in the letter). Today is {today}.\n"
-    "Length: 700 to 800 words. Opening about 80 words, the Norway research paragraph about 110 words, the current-work paragraph about 90 words, each numbered "
-    "item 60 to 80 words in three or four sentences (what the ad asks for, in its words; what he did, with names and "
-    "numbers; why that is directly relevant to this project), closing about 60 words. The Rhine-Waal exchange (2024) is a study period, not "
-    "a project; at UiT (2022) he did the research internship described in the facts. Never mention a thesis supervisor or a referee (they are unknown).\n"
+    "{length} The Rhine-Waal exchange (2024) is a study period, not a project; at UiT (2022) he did the research "
+    "internship described in the facts. Never mention a thesis supervisor or a referee (they are unknown).\n"
     "Answer in exactly this form, nothing before or after:\n===LETTER===\n<the letter, plain text, paragraphs "
     "separated by a blank line, numbered items as '1. Label: detail'>\n===CHECK===\n- <a fact to confirm before "
     "sending>\n===MISMATCH===\n- <a required criterion he may not meet>\n===INSTITUTION===\n<short name>")
 
 
 EDITOR_SYS = (
-    "You edit a PhD motivation letter before the applicant sees it. His facts and the rules:\n\n{ctx}\n\n"
+    "You edit a {what} before the applicant sees it. His facts and the rules:\n\n{ctx}\n\n"
     "Do all of this:\n1. Check EVERY claim against section 2. A claim that is not stated there (an outcome, a "
     "purpose, 'peer-reviewed', 'safety-critical', what a model predicts, which project did what) is rewritten to say "
     "only what section 2 says, or removed. Never merge two projects into one. The POSITION block (title, employer, "
-    "reference number, link) and the ad are true: keep them, and keep the opening sentence that names the position.\n2. Length 650 to 800 words: if "
+    "reference number, link) and the ad are true: keep them, and keep the opening sentence that names the position.\n2. Length {lo} to {hi} words: if "
     "shorter, add specific facts from section 2 that match the ad, and specific phrases of the ad. Never add an "
     "unsupported claim to reach the length.\n3. Keep the structure of section 7 and the writing rules of section 8. "
     "Also fix these words: {hits}.\nAnswer in exactly this form:\n===LETTER===\n<the full edited letter>\n"
@@ -733,7 +913,7 @@ EDITOR_SYS = (
 
 
 EXPAND_SYS = (
-    "This PhD motivation letter is {n} words; it must be 700 to 800. Facts and rules:\n\n{ctx}\n\n"
+    "This {what} is {n} words; it must be {lo} to {hi}. Facts and rules:\n\n{ctx}\n\n"
     "Lengthen it by adding concrete facts from section 2 that match the ad, and specific phrases of the ad (the "
     "research question, methods, partners). Never add a claim section 2 does not state. Keep the structure, every "
     "existing sentence that is correct, and the writing rules. Answer exactly:\n===LETTER===\n<the full letter>")
@@ -774,27 +954,29 @@ def target_from_reply(cfg, text, rows=None):
     """The position a Linda message is about (a check-in, a deadline list, a /norway find result): 'row 233', a
     Jobbnorge / EURAXESS link, or a sheet title found in the text. -> what /norway letter takes, or None."""
     text = text or ""
-    m = {("s2-" if s2 else "") + n for s2, n in re.findall(r"\b(Sheet2 |s2-)?row (\d{1,4})\b", text, re.I)}
+    m = {(f"s{a or b}-" if (a or b) and (a or b) != "1" else "") + n
+         for a, b, n in re.findall(r"\b(?:Sheet([123]) |s([123])-)?row (\d{1,4})\b", text, re.I)}
     if len(m) == 1:
         return m.pop()
     links = re.findall(r"https?://\S*(?:jobbnorge\.no|euraxess\.ec\.europa\.eu|arbeidsplassen\.nav\.no)\S*", text)
     if len(set(links)) == 1:
         return links[0]
-    p = settings(cfg)
     try:
-        tabs = [("", rows)] if rows is not None else [("", Sheet(cfg).rows()), ("s2-", Sheet(cfg, p["find_tab"]).rows())]
+        sheets = [("", rows)] if rows is not None else [("" if n == 1 else f"s{n}-", _rows_or_empty(cfg, t))
+                                                        for n, t in tabs(cfg).items()]
     except Exception as e:
         print("[phd] reply lookup:", repr(e)[:120])
         return None
     norm = lambda s: re.sub(r"\W+", " ", s.lower()).strip()
     t = norm(text)
-    hits = [pre + str(i) for pre, rs in tabs for i, r in enumerate(rs, 1) if len(r[0].strip()) > 15 and norm(r[0]) in t]
+    hits = [pre + str(i) for pre, rs in sheets for i, r in enumerate(rs, 1) if len(r[0].strip()) > 15 and norm(r[0]) in t]
     return hits[0] if len(hits) == 1 else None
 
 
 def ad_deadline(text):
     """'Application deadline: 31.12.2026' (or 'Søknadsfrist') in an ad -> date, or None."""
-    m = re.search(r"(?:application deadline|deadline for applications?|søknadsfrist)\s*:?\s*([^\n]{6,40})", text or "", re.I)
+    m = re.search(r"(?:application deadline|deadline for applications?|søknadsfrist|bewerbungsfrist|bewerbungsschluss|"
+                  r"bewerbungen bis(?: zum)?)\s*:?\s*([^\n]{6,40})", text or "", re.I)
     return parse_deadline(m[1].strip()) if m else None
 
 
@@ -813,20 +995,27 @@ def resolve(cfg, what):
     if m:
         j = nav_ad(m[1])
         return j["title"], j["employer"], j["text"], "", j["link"], j["deadline"], ""
+    m = re.search(BA_LINK, w)
+    if m:
+        text, dl = ba_text(m[1])
+        return text.splitlines()[0][:120], "", text, "", w, dl, ""
     ref = parse_ref(cfg, w)
     if ref:
         label = ref_label(cfg, ref)
         r = Sheet(cfg, ref[0]).rows(ref[1], ref[1])[0]
         if not r[0].strip():
             raise RuntimeError(f"{label} of the sheet is empty")
-        jm, nm = re.search(r"jobbnorge\.no/\S*?/(\d{5,7})", r[4]), re.search(NAV_LINK, r[4])
+        jm, nm, bm = re.search(r"jobbnorge\.no/\S*?/(\d{5,7})", r[4]), re.search(NAV_LINK, r[4]), re.search(BA_LINK, r[4])
+        if bm:
+            text, dl = ba_text(bm[1])
+            return r[0].strip(), r[1].strip(), text, "", r[4].strip(), parse_deadline(r[3]) or dl, r[6].strip()
         if nm:
             j = nav_ad(nm[1])
             return (r[0].strip(), r[1].strip(), j["text"], "", r[4].strip(), parse_deadline(r[3]) or j["deadline"],
                     r[6].strip())
         if not jm:
-            raise RuntimeError(f"{label} is not a Jobbnorge or NAV ad, so I cannot read it: paste the ad text after "
-                               "/norway letter")
+            raise RuntimeError(f"{label} is not a Jobbnorge, NAV or Arbeitsagentur ad, so I cannot read it: paste "
+                               "the ad text after /letter")
         text, aref = ad(jm[1])
         return (r[0].strip(), r[1].strip(), text, aref, r[4].strip(), parse_deadline(r[3]) or ad_deadline(text),
                 r[6].strip())
@@ -839,17 +1028,22 @@ def resolve(cfg, what):
 def write_letter(agent, what):
     cfg = agent.cfg
     title, employer, text, ref, link, deadline, info = resolve(cfg, what)
-    ctx = context(cfg, "2", "7", "8", "9")
+    kind = "Job" if info.lower().startswith("job") or (not info and kind_of(title) == "Job" and
+                                                       ML_TITLE.search(title)) else "PhD"
+    what_, sec_, length, (lo, hi) = LETTER_KINDS[kind]
+    ctx = context(cfg, "2", sec_, "8", "9")
     position = (f"POSITION: {title}\nEMPLOYER: {employer or 'see the ad'}\nREFERENCE NUMBER: {ref or 'not given'}\n"
                 f"LINK: {link}")
-    raw, model = _strong(agent, LETTER_SYS.format(ctx=ctx, today=f"{datetime.date.today():%d %B %Y}"),
+    raw, model = _strong(agent, LETTER_SYS.format(what=what_, ctx=ctx, length=length,
+                                                  today=f"{datetime.date.today():%d %B %Y}"),
                f"{position}\n\nFULL AD:\n{text[:9000]}", temp=0.4)
     models = {model}
     sec = _sections(raw)
     letter = tidy(sec.get("LETTER", ""))
-    if len(letter.split()) < 300:
+    if len(letter.split()) < (300 if kind == "PhD" else 180):
         raise RuntimeError("the AI did not return a full letter (the free models may be busy): try again in a minute")
-    raw, model = _strong(agent, EDITOR_SYS.format(ctx=ctx, hits=", ".join(style_hits(letter)) or "none"),
+    raw, model = _strong(agent, EDITOR_SYS.format(what=what_, lo=lo, hi=hi, ctx=ctx,
+                                                  hits=", ".join(style_hits(letter)) or "none"),
                          f"{position}\n\nAD (excerpt):\n{text[:5000]}\n\nDRAFT LETTER:\n{letter}", temp=0.2)
     models.add(model)
     edited = _sections(raw)
@@ -857,8 +1051,8 @@ def write_letter(agent, what):
     if len(better.split()) >= 0.9 * len(letter.split()):  # the editor answered with a whole letter
         letter = better
     removed = [x for x in _bullets(edited.get("REMOVED")) if not (ref and ref in x)]
-    if len(letter.split()) < 620:                         # free models write short: one pass that only adds facts
-        raw, model = _strong(agent, EXPAND_SYS.format(ctx=ctx, n=len(letter.split())),
+    if len(letter.split()) < lo - 30:                     # free models write short: one pass that only adds facts
+        raw, model = _strong(agent, EXPAND_SYS.format(what=what_, lo=lo, hi=hi, ctx=ctx, n=len(letter.split())),
                              f"{position}\n\nAD (excerpt):\n{text[:5000]}\n\nLETTER:\n{letter}", temp=0.3)
         models.add(model)
         longer = tidy(_sections(raw).get("LETTER", ""))
@@ -881,22 +1075,22 @@ def write_letter(agent, what):
     if "fallback" in models:
         check.insert(0, "Written while the main AI model was busy, by a weaker one: read it extra carefully")
     words = len(letter.split())
-    if not 600 <= words <= 850:
-        check.append(f"Length is {words} words (aim: 650 to 800)")
+    if not lo - 50 <= words <= hi + 50:
+        check.append(f"Length is {words} words (aim: {lo} to {hi})")
     check += [f"Number not in your facts or the ad: {x}"
               for x in unknown_numbers(letter, ctx + "\n" + (ref or "") + "\n" + title, text)]
     check += [f"Wording the rules ban, still in the letter: {x}" for x in hits]
     if re.search(r"\[[^\]]+\]", letter):
         check.append("Fill the [square brackets] in the letter")
     inst = (sec.get("INSTITUTION") or short_uni(employer) or "position").strip().splitlines()[0][:40]
-    path = _docx(cfg, letter, inst, title)
+    path = _docx(cfg, letter, inst, title, kind)
     return {"path": path, "letter": letter, "check": check, "mismatch": _bullets(sec.get("MISMATCH")),
             "words": len(letter.split()),
             "title": title, "ref": ref, "link": link, "uni": short_uni(employer) if employer else "",
-            "deadline": deadline, "info": info}
+            "deadline": deadline, "info": info, "kind": kind}
 
 
-def _docx(cfg, letter, inst, title):
+def _docx(cfg, letter, inst, title, kind="PhD"):
     from docx import Document
     from docx.shared import Pt
     doc = Document()
@@ -907,17 +1101,20 @@ def _docx(cfg, letter, inst, title):
         p.paragraph_format.space_after = Pt(8)
     d = pathlib.Path(cfg.get("data_dir", "data")).expanduser() / "phd" / "letters"
     d.mkdir(parents=True, exist_ok=True)
-    name = re.sub(r"[^\w .-]+", "", f"Motivation letter - {inst} - {title}")[:110].strip() + ".docx"
+    what = "Cover letter" if kind == "Job" else "Motivation letter"
+    name = re.sub(r"[^\w .-]+", "", f"{what} - {inst} - {title}")[:110].strip() + ".docx"
     f = d / name
     doc.save(f)
     return f
 
 
 # ------------------------------------------------------------------ Telegram
-HELP = ("/norway: nearest deadlines\n/norway deadlines 10: more of them\n/norway find: scan Jobbnorge and save the "
-        "fits to your sheet (add 'at A125' to choose the row)\n/norway letter 117: a motivation letter for sheet row "
-        "117 (or a Jobbnorge link, or paste the ad text)\n/norway applied 117: mark row 117 as applied (or just write "
-        "'applied' after a letter)")
+HELP = ("🔎 /norway find: new PhD positions and ML/AI jobs in Norway (Jobbnorge + NAV) → Sheet2\n"
+        "🔎 /germany find: new PhD positions and ML/AI jobs in Germany (Arbeitsagentur) → Sheet3\n"
+        "📅 /deadlines: the nearest open deadlines in all sheets (/deadlines 10 for more)\n"
+        "✍️ /letter 117: a letter for a sheet row (s2-5 = Sheet2 row 5, s3-4 = Sheet3 row 4), a link, or a pasted ad. "
+        "Or reply /letter to any message about a position. PhD rows get a motivation letter, job rows a cover letter\n"
+        "✅ /applied 117: mark a row as applied (or just write \"applied\" after a letter)")
 
 
 def letter_caption(r, today=None):
@@ -958,26 +1155,38 @@ def _background(tg, title, job):
     threading.Thread(target=work, daemon=True).start()
 
 
-def telegram_command(agent, tg, rest):
+COMMANDS = {"letter": "letter", "applied": "applied", "deadlines": "deadlines"}   # /letter 117 = /norway letter 117
+
+
+def telegram_command(agent, tg, rest, cmd="norway"):
+    """/norway, /germany, /letter, /applied, /deadlines (and /phd, the old name)."""
     from linda.channels.telegram.telegram import topic
+    if cmd in COMMANDS:
+        rest = f"{COMMANDS[cmd]} {rest}".strip()
     with topic(tg, "phd"):
-        return _command(agent, tg, rest)
+        return _command(agent, tg, rest, "germany" if cmd == "germany" else "norway")
 
 
-def _command(agent, tg, rest):
+def _when_line(d):
+    return f"{d.day} {d:%b} ({when(d)})" if d else "no deadline stated"
+
+
+def _command(agent, tg, rest, region="norway"):
     from linda.channels.telegram.telegram import esc
     words = rest.split()
     sub = words[0].lower() if words else ""
     if sub in ("find", "search", "scan"):
         m = re.search(r"\b(?:at|from)\s+[aA]?(\d{1,4})\b", rest)
         at = int(m[1]) if m else None
-        tg.send_styled("PhD search", icon="🔎", intro="Scanning Jobbnorge. Reading the ads takes a few minutes, "
-                                                       "I'll message you with the results.")
+        reg = REGIONS[region]
+        title = f"{reg['country']}: search"
+        tg.send_styled(title, icon="🔎", intro=f"Scanning {reg['sources']} for PhD positions and ML/AI jobs. Reading "
+                                               "the ads takes a few minutes, I'll message you with the results.")
 
         def job():
-            r = find(agent, at, progress=lambda s: tg.send_styled("PhD search", icon="🔎", intro=esc(s)))
-            lines = [f"Fit {j['fit']} | {esc(short_uni(j['employer']))} | {esc(j['title'][:90])} | "
-                     f"{j['deadline'].day} {j['deadline']:%b} ({when(j['deadline'])}) | "
+            r = find(agent, at, progress=lambda s: tg.send_styled(title, icon="🔎", intro=esc(s)), region=region)
+            lines = [f"{j.get('kind', 'PhD')} · Fit {j['fit']} | {esc(short_uni(j['employer']))} | {esc(j['title'][:90])} | "
+                     f"{_when_line(j['deadline'])} | "
                      f'<a href="{esc(j["link"])}">link</a>' + (f"\n     ⚠️ {esc('; '.join(j['risks']))}" if j["risks"] else "")
                      for j in r["kept"]]
             if r["row"]:
@@ -987,20 +1196,21 @@ def _command(agent, tg, rest):
                 head = f"Not saved: {r['problem']}"
             else:
                 head = "Nothing new with fit 3 or more"
-            intro = (f"Scanned {r['scanned']} open PhD positions, {r['new']} new, read {r['read']} ads, "
-                     f"kept {len(r['kept'])}.")
+            intro = (f"Scanned {r['scanned']} open positions in {r['country']}, {r['new']} new, read {r['read']} ads, "
+                     f"kept {len(r['kept'])}." + (f" {r['later']} more to read: run it again later." if r.get("later")
+                                                   else ""))
             sections = [(head, lines)] if lines else []
             if r["unscored"]:                             # not in the sheet, so the next /norway find tries again
-                sections.append((f"Not scored, the AI was busy ({len(r['unscored'])}): run /norway find again later",
+                sections.append((f"Not scored, the AI was busy ({len(r['unscored'])}): run /{region} find again later",
                                  [f'• <a href="{esc(j["link"])}">{esc(j["title"][:90])}</a>' for j in r["unscored"]]))
             near = deadlines(agent.cfg)
             if near:
                 sections.append(("Nearest deadlines", deadline_lines(near)))
-            tg.send_styled("PhD search", sections, icon="🎓", intro=esc(intro))
+            tg.send_styled(title, sections, icon="🎓", intro=esc(intro))
             if r.get("tsv"):
                 tg.send_file(str(r["tsv"]), caption=f"Insert {len(r['kept'])} rows at row {r['paste_at']}, "
                                                     f"then paste this into A{r['paste_at']}.")
-        return _background(tg, "PhD search", job)
+        return _background(tg, title, job)
     if sub == "letter":
         what = rest[len(words[0]):].strip()
         if not what:                                       # "/phd letter" as a reply: the position in that message
@@ -1035,9 +1245,10 @@ def _command(agent, tg, rest):
     if sub in ("deadlines", "deadline", "next") and len(words) > 1 and words[1].isdigit():
         n = max(1, min(30, int(words[1])))
     elif sub and sub not in ("deadlines", "deadline", "next"):
-        return tg.send_styled("PhD", icon="🎓", intro=esc(HELP))
+        return tg.send_styled("Applications", [("Commands", [esc(x) for x in HELP.splitlines()])], icon="🎓")
     items = deadlines(agent.cfg, n)
-    if not items:
-        return tg.send_styled("PhD deadlines", icon="🎓", intro="No open deadlines without a status in your sheet.")
-    return tg.send_styled("PhD deadlines", [("Next open deadlines", deadline_lines(items))], icon="🎓",
-                          footer=esc(HELP) if not sub else "")
+    sections = [("Next open deadlines", deadline_lines(items))] if items else []
+    if not sub:                                           # /norway or /germany alone: deadlines and the commands
+        sections.append(("Commands", [esc(x) for x in HELP.splitlines()]))
+    return tg.send_styled("Applications", sections, icon="🎓",
+                          intro="" if items else "No open deadlines without a status in your sheets.")

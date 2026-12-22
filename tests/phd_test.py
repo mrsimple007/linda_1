@@ -292,4 +292,25 @@ assert at == 2 and not problem and api.data[0][0] == "Name" and api.data[1][:2] 
 at, problem = s2.append([["New 2", "UiO", "Norway", "", "l2", "", "Fit 3"]])
 assert at == 3 and api.data[2][0] == "New 2" and api.data[1][0] == "New 1"
 
+# ---- three sheets, jobs and Germany
+assert R("s3-4") == R("sheet3 row 4") == ("Sheet3", 4) and phd.ref_arg({}, ("Sheet3", 4)) == "s3-4"
+assert phd.ref_label({}, ("Sheet3", 4)) == "Sheet3 row 4"
+assert phd.APPLIED.match("applied s3-4")[1] == "s3-4"
+assert T({}, "• Apply: X | Bosch (no deadline) link Sheet3 row 4", sheet_rows) == "s3-4"
+K = phd.kind_of
+assert K("PhD Candidate in AI") == K("Doktorand Graph Machine Learning (w/m/d)") == K("Stipendiat i KI") == "PhD"
+assert K("Wissenschaftlicher Mitarbeiter Machine Learning") == "PhD" and K("Machine Learning Engineer (m/w/d)") == "Job"
+N = phd.NOT_FOR_HIM
+assert N.search("Werkstudent Data Science") and N.search("Masterarbeit: LLM agents") and N.search("Postdoc in ML")
+assert N.search("Head of AI") and not N.search("Senior Data Scientist") and not N.search("ML Engineer")
+M = phd.ML_TITLE
+assert all(M.search(x) for x in ("Machine Learning Engineer", "Data Scientist (m/w/d)", "KI-Entwickler", "LLM Engineer",
+                                  "Rådgiver kunstig intelligens", "Computer Vision Engineer", "MLOps Engineer"))
+assert not M.search("Sales Manager") and not M.search("Sykepleier")
+assert phd.ad_deadline("Bewerbungsfrist: 31.01.2027") == D(2027, 1, 31)
+got = phd.deadlines({}, n=5, today=today, rows=[row("Name")], rows2=[row("Name")],
+                    rows3=[row("Name"), row("Doktorand ML", "TU", "Germany", "15.01.2027", "l", "", "PhD · Fit 4")])
+assert [(x["label"], x["fit"]) for x in got] == [("Sheet3 row 2", "4")], got
+assert phd.LETTER_KINDS["Job"][1] == "7b" and "350 to 450" in phd.JOB_LENGTH
+
 print("all phd tests passed")
