@@ -550,10 +550,10 @@ LETTER_SYS = (
     "Use ONLY facts from section 2. A fact the letter needs that is not there goes in [square brackets] and in "
     "CHECK. Never claim a skill from the 'never claim' list. Every requirement of the ad he does not meet goes in "
     "MISMATCH (not in the letter). Today is {today}.\n"
-    "Length: 700 to 800 words. Opening about 80 words, each background paragraph about 90 words, each numbered "
+    "Length: 700 to 800 words. Opening about 80 words, the Norway research paragraph about 110 words, the current-work paragraph about 90 words, each numbered "
     "item 60 to 80 words in three or four sentences (what the ad asks for, in its words; what he did, with names and "
-    "numbers; why that is directly relevant to this project), closing about 60 words. Exchanges (UiT 2022, Rhine-Waal 2024) are study periods, not "
-    "projects. Never mention a thesis supervisor or a referee (they are unknown).\n"
+    "numbers; why that is directly relevant to this project), closing about 60 words. The Rhine-Waal exchange (2024) is a study period, not "
+    "a project; at UiT (2022) he did the research internship described in the facts. Never mention a thesis supervisor or a referee (they are unknown).\n"
     "Answer in exactly this form, nothing before or after:\n===LETTER===\n<the letter, plain text, paragraphs "
     "separated by a blank line, numbered items as '1. Label: detail'>\n===CHECK===\n- <a fact to confirm before "
     "sending>\n===MISMATCH===\n- <a required criterion he may not meet>\n===INSTITUTION===\n<short name>")
@@ -584,7 +584,7 @@ VERIFY_SYS = (
     "exact part. Wording about the ad or the position is fine. Answer exactly:\n===UNSUPPORTED===\n- <quote>\n"
     "or ===UNSUPPORTED===\n- none")
 RISKY = (r"peer[- ]review", r"safety[- ]critical", r"manuscript", r"model predictive control|\bMPC\b", r"EnergyPlus",
-         r"Modelica", r"demand[- ]response", r"Applied Thermal Physics", r"numerical simulation", r"\bsupervis",
+         r"Modelica", r"demand[- ]response", r"\bsupervis",
          r"\bNorwegian\b(?! University)", r"\bGerman\b(?! university)")
 
 
