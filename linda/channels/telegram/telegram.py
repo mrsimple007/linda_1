@@ -26,16 +26,16 @@ _where = threading.local()        # .topics: stack of topic names; .origin: (cha
 
 # topic key -> (name Linda gives it when it creates the topic, words a topic's name may contain, in any language)
 TOPICS = {
-    "reminders": ("Reminders", ("remind", "eslat", "напомин", "task", "todo", "vazifa", "задач")),
-    "finance": ("Finance", ("financ", "money", "moliya", "pul", "финанс", "деньг")),
-    "phd": ("PhD", ("phd", "norway", "academ", "doktor", "аспиран")),
-    "projects": ("Projects", ("project", "loyiha", "проект")),
-    "clients": ("Clients", ("client", "mijoz", "клиент")),
-    "ideas": ("Ideas", ("idea", "g'oya", "goya", "иде")),
-    "goals": ("Goals", ("goal", "maqsad", "цел")),
-    "music": ("Piano/Guitar", ("piano", "guitar", "music", "musiqa", "пианин", "гитар", "музык")),
-    "chess": ("Chess", ("chess", "shaxmat", "шахмат")),
-    "notes": ("Notes", ("note", "qayd", "замет")),            # everything that fits no other topic
+    "reminders": ("⏰ Reminders", ("remind", "eslat", "напомин", "task", "todo", "vazifa", "задач")),
+    "finance": ("💰 Finance", ("financ", "money", "moliya", "pul", "финанс", "деньг")),
+    "phd": ("🎓 PhD", ("phd", "norway", "academ", "doktor", "аспиран")),
+    "projects": ("🚀 Projects", ("project", "loyiha", "проект")),
+    "clients": ("🤝 Clients", ("client", "mijoz", "клиент")),
+    "ideas": ("💡 Ideas", ("idea", "g'oya", "goya", "иде")),
+    "goals": ("🎯 Goals", ("goal", "maqsad", "цел")),
+    "music": ("🎹 Piano/Guitar", ("piano", "guitar", "music", "musiqa", "пианин", "гитар", "музык")),
+    "chess": ("♟️ Chess", ("chess", "shaxmat", "шахмат")),
+    "notes": ("📝 Notes", ("note", "qayd", "замет")),            # everything that fits no other topic
 }
 TOPIC_WORDS = {k: v[1] for k, v in TOPICS.items()}
 ALIAS = {"tasks": "reminders", "practice": "music"}           # older names used in the code
