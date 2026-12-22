@@ -182,8 +182,14 @@ tg = TG()
 phd.send_letter(tg, "Dear committee,\n\nI use <b>Python</b> & R.\n")
 assert tg.sent == [("Dear committee,\n\nI use &lt;b&gt;Python&lt;/b&gt; &amp; R.", "Dear committee,\n\nI use <b>Python</b> & R.")]
 
-assert phd.letter_caption({"title": "PhD X", "words": 411, "link": "https://www.jobbnorge.no/en/available-jobs/job/311698"}) \
-    == "PhD X (411 words)\nApply: https://www.jobbnorge.no/en/available-jobs/job/311698"
-assert phd.letter_caption({"title": "PhD X", "words": 411, "link": ""}) == "PhD X (411 words)"
+cap = phd.letter_caption({"title": "PhD X", "uni": "NTNU", "words": 411, "info": "Fit 3 - battery ML",
+                         "deadline": D(2026, 12, 31), "link": "https://www.jobbnorge.no/en/available-jobs/job/311698"},
+                        today=today)
+assert cap == ("PhD X | NTNU (411 words)\nInfo: Fit 3 - battery ML\nDeadline: 31 December 2026 (in 9 days)\n"
+               "Apply: https://www.jobbnorge.no/en/available-jobs/job/311698"), cap
+assert phd.letter_caption({"title": "PhD X", "words": 411, "link": ""}) == \
+    "PhD X (411 words)\nDeadline: not found, check the ad"
+assert phd.ad_deadline("Salary...\nApplication deadline: 31.12.2026\n----") == D(2026, 12, 31)
+assert phd.ad_deadline("Søknadsfrist: 10.01.2027") == D(2027, 1, 10) and phd.ad_deadline("no date") is None
 
 print("all phd tests passed")

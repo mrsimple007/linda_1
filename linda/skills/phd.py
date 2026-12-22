@@ -504,17 +504,23 @@ def _bullets(s):
             if x.strip() and not re.match(r"(none|n/?a|nothing|no (mismatch|issue)s?)\b", x.strip("-*• ").lower())]
 
 
+def ad_deadline(text):
+    """'Application deadline: 31.12.2026' (or 'Søknadsfrist') in an ad -> date, or None."""
+    m = re.search(r"(?:application deadline|deadline for applications?|søknadsfrist)\s*:?\s*([^\n]{6,40})", text or "", re.I)
+    return parse_deadline(m[1].strip()) if m else None
+
+
 def resolve(cfg, what):
-    """'/norway letter …' argument -> (title, employer, ad text, reference, link)."""
+    """'/norway letter …' argument -> (title, employer, ad text, reference, link, deadline date or None, short info)."""
     w = what.strip()
     if len(w) > 400:                                      # the ad itself, pasted
-        return w.splitlines()[0][:120], "", w, "", ""
+        return w.splitlines()[0][:120], "", w, "", "", ad_deadline(w), ""
     m = re.search(r"jobbnorge\.no/\S*?(\d{5,7})", w) or re.fullmatch(r"(\d{5,7})", w)
     if m:
         jid = m[1]
         text, ref = ad(jid)
         first = text.splitlines()[0] if text else f"Jobbnorge {jid}"
-        return first, "", text, ref, JOB_URL.format(jid)
+        return first, "", text, ref, JOB_URL.format(jid), ad_deadline(text), ""
     m = re.fullmatch(r"(?:row\s*)?[aA]?(\d{1,4})", w)
     if m:
         r = Sheet(cfg).rows(int(m[1]), int(m[1]))[0]
@@ -525,7 +531,8 @@ def resolve(cfg, what):
             raise RuntimeError(f"row {m[1]} is not a Jobbnorge ad, so I cannot read it: paste the ad text after "
                                "/norway letter")
         text, ref = ad(jm[1])
-        return r[0].strip(), r[1].strip(), text, ref, r[4].strip()
+        return (r[0].strip(), r[1].strip(), text, ref, r[4].strip(), parse_deadline(r[3]) or ad_deadline(text),
+                r[6].strip())
     if "euraxess" in w:
         raise RuntimeError("EURAXESS blocks automated reading. Paste the full ad text after /norway letter")
     raise RuntimeError("Give a sheet row (/norway letter 117), a Jobbnorge link or id, or paste the ad text")
@@ -533,7 +540,7 @@ def resolve(cfg, what):
 
 def write_letter(agent, what):
     cfg = agent.cfg
-    title, employer, text, ref, link = resolve(cfg, what)
+    title, employer, text, ref, link, deadline, info = resolve(cfg, what)
     ctx = context(cfg, "2", "7", "8", "9")
     position = (f"POSITION: {title}\nEMPLOYER: {employer or 'see the ad'}\nREFERENCE NUMBER: {ref or 'not given'}\n"
                 f"LINK: {link}")
@@ -587,7 +594,8 @@ def write_letter(agent, what):
     path = _docx(cfg, letter, inst, title)
     return {"path": path, "letter": letter, "check": check, "mismatch": _bullets(sec.get("MISMATCH")),
             "words": len(letter.split()),
-            "title": title, "ref": ref, "link": link}
+            "title": title, "ref": ref, "link": link, "uni": short_uni(employer) if employer else "",
+            "deadline": deadline, "info": info}
 
 
 def _docx(cfg, letter, inst, title):
@@ -613,10 +621,16 @@ HELP = ("/norway: nearest deadlines\n/norway deadlines 10: more of them\n/norway
         "117 (or a Jobbnorge link, or paste the ad text)")
 
 
-def letter_caption(r):
-    """Caption under the .docx: the position, the length, and where to apply (plain text, Telegram links it)."""
-    cap = f"{r['title'][:200]} ({r['words']} words)"
-    return cap + (f"\nApply: {r['link']}" if r.get("link") else "")
+def letter_caption(r, today=None):
+    """Caption under the .docx (plain text, Telegram links the URL): position, short info, deadline, where to apply."""
+    lines = [f"{r['title'][:200]}" + (f" | {r['uni']}" if r.get("uni") else "") + f" ({r['words']} words)"]
+    if r.get("info"):
+        lines.append(f"Info: {r['info'][:400]}")
+    d = r.get("deadline")
+    lines.append(f"Deadline: {d.day} {d:%B %Y} ({when(d, today)})" if d else "Deadline: not found, check the ad")
+    if r.get("link"):
+        lines.append(f"Apply: {r['link']}")
+    return "\n".join(lines)[:1024]
 
 
 def send_letter(tg, letter):
