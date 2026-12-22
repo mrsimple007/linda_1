@@ -585,7 +585,8 @@ def write_letter(agent, what):
         check.append("Fill the [square brackets] in the letter")
     inst = (sec.get("INSTITUTION") or short_uni(employer) or "position").strip().splitlines()[0][:40]
     path = _docx(cfg, letter, inst, title)
-    return {"path": path, "check": check, "mismatch": _bullets(sec.get("MISMATCH")), "words": len(letter.split()),
+    return {"path": path, "letter": letter, "check": check, "mismatch": _bullets(sec.get("MISMATCH")),
+            "words": len(letter.split()),
             "title": title, "ref": ref}
 
 
@@ -610,6 +611,12 @@ def _docx(cfg, letter, inst, title):
 HELP = ("/norway: nearest deadlines\n/norway deadlines 10: more of them\n/norway find: scan Jobbnorge and save the "
         "fits to your sheet (add 'at A125' to choose the row)\n/norway letter 117: a motivation letter for sheet row "
         "117 (or a Jobbnorge link, or paste the ad text)")
+
+
+def send_letter(tg, letter):
+    """The letter as text in the chat too (after the .docx), so it can be read and copied on the phone."""
+    from linda.channels.telegram.telegram import esc
+    tg.send_html(esc(letter.strip()), plain=letter.strip())
 
 
 def _background(tg, title, job):
@@ -672,6 +679,7 @@ def telegram_command(agent, tg, rest):
         def job():
             r = write_letter(agent, what)
             tg.send_file(str(r["path"]), caption=f"{r['title'][:200]} ({r['words']} words)")
+            send_letter(tg, r["letter"])
             sections = []
             if r["mismatch"]:
                 sections.append(("⚠️ The ad asks for", [f"• {esc(x)}" for x in r["mismatch"]]))

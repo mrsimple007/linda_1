@@ -169,4 +169,17 @@ try:
 except RuntimeError as e:
     assert "find at A125" in str(e)
 
+# ---- the letter text goes to the chat too, escaped, whole
+class TG:
+    def __init__(self):
+        self.sent = []
+
+    def send_html(self, body, plain=None):
+        self.sent.append((body, plain))
+
+
+tg = TG()
+phd.send_letter(tg, "Dear committee,\n\nI use <b>Python</b> & R.\n")
+assert tg.sent == [("Dear committee,\n\nI use &lt;b&gt;Python&lt;/b&gt; &amp; R.", "Dear committee,\n\nI use <b>Python</b> & R.")]
+
 print("all phd tests passed")
