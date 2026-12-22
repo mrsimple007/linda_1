@@ -1000,6 +1000,7 @@ LETTER_SYS = (
     "MISMATCH (not in the letter). Today is {today}.\n"
     "{length} The Rhine-Waal exchange (2024) is a study period, not a project; at UiT (2022) he did the research "
     "internship described in the facts. Never mention a thesis supervisor or a referee (they are unknown).\n"
+    "{example}"
     "Answer in exactly this form, nothing before or after:\n===LETTER===\n<the letter, plain text, paragraphs "
     "separated by a blank line, numbered items as '1. Label: detail'>\n===CHECK===\n- <a fact to confirm before "
     "sending>\n===MISMATCH===\n- <a required criterion he may not meet>\n===INSTITUTION===\n<short name>")
@@ -1130,6 +1131,18 @@ def resolve(cfg, what):
                        "the ad text")
 
 
+def example(cfg, kind):
+    """A finished letter for another position (phd/examples/<kind>-letter-example.txt), shown to the model as the
+    standard to match. '' when there is none."""
+    f = pathlib.Path(cfg.get("data_dir", "data")).expanduser() / "phd" / "examples" / f"{kind.lower()}-letter-example.txt"
+    if not f.exists():
+        return ""
+    return ("EXAMPLE of a finished letter by the same applicant for ANOTHER position. Match its depth, its specific "
+            "facts and numbers, its paragraph structure and its plain tone. Do not copy its sentences about that "
+            "position, its institution or its project; write about THIS ad.\n---\n" + f.read_text(encoding="utf-8").strip()
+            + "\n---\n")
+
+
 def write_letter(agent, what):
     cfg = agent.cfg
     title, employer, text, ref, link, deadline, info = resolve(cfg, what)
@@ -1139,7 +1152,7 @@ def write_letter(agent, what):
     ctx = context(cfg, "2", sec_, "8", "9")
     position = (f"POSITION: {title}\nEMPLOYER: {employer or 'see the ad'}\nREFERENCE NUMBER: {ref or 'not given'}\n"
                 f"LINK: {link}")
-    raw, model = _strong(agent, LETTER_SYS.format(what=what_, ctx=ctx, length=length,
+    raw, model = _strong(agent, LETTER_SYS.format(what=what_, ctx=ctx, length=length, example=example(cfg, kind),
                                                   today=f"{datetime.date.today():%d %B %Y}"),
                f"{position}\n\nFULL AD:\n{text[:9000]}", temp=0.4)
     models = {model}
