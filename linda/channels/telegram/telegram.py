@@ -22,6 +22,7 @@ import zlib
 
 import requests
 
+BACKLOG_MAX_AGE = 12 * 3600      # messages sent while Linda was off: handled if younger than this
 _where = threading.local()        # .topics: stack of topic names; .origin: (chat id, thread id) of the message handled
 
 # topic key -> (name Linda gives it when it creates the topic, words a topic's name may contain, in any language)
@@ -555,6 +556,8 @@ class Telegram:
     def listen(self, on_text, on_file=None):
         """Long-poll in a daemon thread. Only messages from your own chat id get through: text (or a file's caption)
         to on_text(text); a document to on_file(name, file_id) first, if given (True = handled, caption ignored)."""
+        state = os.path.join(os.path.dirname(self.topics_file), "telegram_offset.json") if self.topics_file else None
+
         def skip_backlog():
             try:
                 r = requests.get(self._url("getUpdates"), params={"offset": -1, "timeout": 0}, timeout=15).json()
@@ -564,16 +567,44 @@ class Telegram:
             except Exception as e:
                 print("[telegram] backlog check failed:", repr(e)[:100])
 
+        def start():
+            """Messages sent while Linda was off are handled now: start after the last one handled (saved after
+            each message). Only the very first start, with nothing saved yet, skips what is waiting."""
+            try:
+                with open(state, encoding="utf-8") as f:
+                    self._offset = int(json.load(f)["next"])
+                print(f"[telegram] picking up messages sent while I was off (from update {self._offset})")
+            except Exception:
+                skip_backlog()
+                save()
+
+        def done(update_id):
+            self._offset = update_id + 1
+            save()
+
+        def save():
+            if state:
+                try:
+                    with open(state + ".part", "w", encoding="utf-8") as f:
+                        json.dump({"next": self._offset}, f)
+                    os.replace(state + ".part", state)
+                except Exception as e:
+                    print("[telegram] could not save the offset:", repr(e)[:100])
+
         def loop():
-            skip_backlog()
+            start()
+            old = 0
             while True:
                 try:
                     r = requests.get(self._url("getUpdates"), params={
                         "offset": self._offset, "timeout": 25, "allowed_updates": json.dumps(["message"])},
                         timeout=40).json()
                     for u in r.get("result") or []:
-                        self._offset = u["update_id"] + 1
+                        done(u["update_id"])                    # saved first: a message that crashes is not retried
                         m = u.get("message") or {}
+                        if m.get("date") and time.time() - m["date"] > BACKLOG_MAX_AGE:
+                            old += 1                            # too old to act on now (a "+50000" from 2 days ago)
+                            continue
                         chat = m.get("chat") or {}
                         if str(chat.get("id")) == str(self.chat_id):
                             _where.origin = (self.chat_id, None)    # private chat: replies here + the group topic
@@ -606,6 +637,15 @@ class Telegram:
                                 on_text(text)
                             except Exception as e:
                                 print("[telegram] handler failed:", repr(e)[:150])
+                    if old:
+                        print(f"[telegram] skipped {old} messages older than {BACKLOG_MAX_AGE // 3600} h")
+                        try:
+                            self._send_plain(f"I was off for a while: {old} message(s) older than "
+                                             f"{BACKLOG_MAX_AGE // 3600} hours were not handled. Send them again if "
+                                             "they still matter.", [{"chat_id": self.chat_id}])
+                        except Exception:
+                            pass
+                        old = 0
                 except Exception as e:
                     print("[telegram] poll error:", repr(e)[:100])
                     time.sleep(5)
