@@ -54,6 +54,18 @@ python check_setup.py        # keys, models, folders, mic (makes one real Gemini
 - ✅ **STT**: "fast" mode (one Whisper pass, language from text), hallucination filter incl. YouTube outros.
 - ✅ **Chess coach** (2026-12-12): blitz/rapid only (Lichess / PGN), adds only new games on each sync, Stockfish analysis with 3 engines in parallel, a 3-part report (numbers incl. fast vs slow moves, real example positions, AI coach's notes), weekly progress (Sundays, `/chess week`), questions in plain words ("my losses in the Caro-Kann"), puzzles from your own mistakes: repeats + 5 new a day.
 - 🟡 **PhD assistant `/norway`** (2026-12-22): nearest open deadlines from PHD_LIST_2026 (every date format), `find` scans Jobbnorge (title screen, then full ad scored 1-5 against `~/LindaData/data/phd/context.md`), inserts fits >= 3 above GRADUATE PROGRAMMS and reads back (rolls back on damage), `letter <row|link|ad text>` drafts a .docx with a fact check list. EURAXESS blocks automated reading (paste the ad). Letters from the free models need the check list.
+- ✅ **Applications** (`/norway`, `/germany`, `/letter`, `/applied`, `/result`, `/prep`, `/deadlines`; 2026-12-22): PhD
+  positions AND ML/AI jobs from Jobbnorge + NAV (Norway sheet) and the Arbeitsagentur (Germany sheet), scored 1-5, weekly
+  on Mondays; letters by Gemini with a hand-written example; applied / interview / rejected with the sheet's colours and
+  the email's date; interview prep sheets; applications in the Sunday review. Sources in `linda/skills/applications/`.
+- ✅ **Telegram group topics** (2026-12-22): every message lands in its topic (Finance, PhD & Jobs, Tasks, Ideas,
+  Piano/Guitar...); private messages are answered privately AND in the topic; random check-ins in Reminders.
+- ✅ **One message path + router** (2026-12-23): `routing.py` is a list of named handlers with priorities
+  (`tests/router_test.py`: real messages and the handler that must catch each); every free-text message goes through
+  `understand.py`: the reader files, the agent loop answers/acts on the rest, one card, one topic rule, one undo.
+- ✅ **Reliability** (2026-12-23): bot as a launchd service; messages sent while it was off are handled; `/status`
+  (jobs, backup, AI models, quiet error log); AI gateway (`llm_gateway.py`: Gemini first for the reader and scoring);
+  `tests/run_all.py` (17 suites) runs in GitHub Actions on every push; voice notes transcribed locally.
 - ✅ **MCP**: Dictator reads all data (`linda_sql`, `linda_files`, `linda_recall`) and changes it only via `ask_linda`.
 
 ## 4. Open problems
@@ -101,6 +113,18 @@ python check_setup.py        # keys, models, folders, mic (makes one real Gemini
 2. Secrets into the macOS Keychain.
 3. Plugin-style skills: one file per skill with schema, tier and handler.
 
+### Next (decided with the user, not built yet)
+
+- **Structured ideas / goals / projects / applications**: SQLite tables as the record, markdown files rendered from them
+  (today the markdown is the record and readers parse it back). Needs a migration of the existing files: do it with the
+  user awake, file by file, with undo.
+- **Bot payments into the finance sheet** (idea of 22.12): which sheet (company?), gross or net of fees, UZS or USD, and
+  whether each day's payments are written automatically or proposed for a "yes".
+- **Email to application status** (Gmail read-only: interview / rejection emails -> "mark germany 5 interview 20.12?").
+  Needs the Gmail connection authorised.
+- **Bot off the Mac** (a small server or Railway): needs an account decision; the Mac keeps voice.
+- **Finish the phd.py split**: the sheet, letters and Telegram parts into `linda/skills/applications/` too.
+
 ## 6. Rules for working on Linda
 
 - Records live in the database, prose in Markdown; never keep one fact in two places without sync.
@@ -113,6 +137,9 @@ python check_setup.py        # keys, models, folders, mic (makes one real Gemini
 - Run all test suites before committing; test changes in all three languages.
 
 ## 7. Changelog
+
+- **2026-12-22 to 12-23**: group topics; jobs + Germany; letters, applied/results, prep sheets; one message path and a
+  router with tests; AI gateway; /status, /ideas, /goals, /projects; voice notes; CI; backlog kept across restarts.
 
 - **2026-12-12**: chess coach (`linda/skills/chess_coach.py`, `tests/chess_coach_test.py`); Telegram can now receive files (.pgn) and send photos. Later: speed filter, incremental sync, parallel analysis, fast/slow moves, weekly card, plain-word search, 5 new puzzles a day; the bot runs the scheduler by default.
 - **2026-12-12** (review): re-analysis keeps puzzle ids; daily chess job never waits for a running sync; long chess lists fit one Telegram message; scheduled jobs in bot mode send what they would say to Telegram (the evening check-in was silent but swallowed the next message); coach's notes cached per set of games; 'help' no longer gives a puzzle hint; 'no new games' is one line.
