@@ -20,8 +20,8 @@ import time
 from pathlib import Path
 
 LONG_CHARS, LONG_LINES = 700, 8
-LIST_ITEMS = 3                                   # a list of 3+ items ("Weekly plan: • a • b • c") is filed item by item
-_ITEM = re.compile(r"^\s*(?:[•●▪◦*\-–—]|\d{1,2}[.)])\s+\S")
+MIN_CHARS = 20                                   # 2+ lines and at least this long -> the long-message reader
+_MONEY_LINE = re.compile(r"^\s*[•*]?\s*[+\-\u2212\u2013\u2014]?\s*\d")   # "-83000 taxi", "83000 taxi"
 UNDO_TTL = 48 * 3600
 TOOLS = ("task_add", "task_done", "log_progress", "save_note", "journal_add", "save_reference", "remember",
          "add_birthday", "song_add", "practice_log", "client_add", "client_update")
@@ -41,7 +41,12 @@ PLAN_SYSTEM = (
     "- finance_entry: money the user spent or received, with the amount they wrote. args: {{\"entry\": \"-83000 "
     "taxi\"}}: - for spending, + for money received, the amount exactly as written, a few words of what it was, and "
     "the word company at the end only if the user says it is for the company/business sheet.\n"
-    "Rules: one item per separate thing, never merge two to-dos or two facts. Keep the user's own words, do not "
+    "Rules: one item per separate thing, never merge two to-dos or two facts. A line listing several to-dos with "
+    "commas or 'and' is several tasks; keep its shared prefix in each title (\"Claude - a, b, c\" -> \"Claude - a\", "
+    "\"Claude - b\", \"Claude - c\"). A weekday word (dushanba, seshanba, chorshanba, payshanba, juma, shanba, "
+    "yakshanba; понедельник ... воскресенье; Monday ... Sunday) sets due to that day, the next one from Today. Set due "
+    "ONLY when the message names a day or date for that item; otherwise leave due out. If the message is a plan for "
+    "the week (in any words or language), set week_plan true: its undated tasks get the end of the week. Keep the user's own words, do not "
     "translate. Use the exact ids / project names / client names from CONTEXT. A finished thing that matches an open "
     "task -> task_done with its id; finished work with no task -> log_progress. A plan for a later day -> task_add with "
     "the real date in due. Lasting facts about the user -> save_note file=profile; goals -> goals; ideas -> ideas; "
@@ -49,7 +54,7 @@ PLAN_SYSTEM = (
     "is -> save_reference with the full text. A QUESTION is not an item: put it in questions. Skip greetings and "
     "chit-chat. Never invent anything that is not in the message.\n"
     'Return ONLY JSON: {{"items": [{{"tool": "task_add", "args": {{"title": "Call Aziz", "due": "2026-12-21"}}, '
-    '"label": "Call Aziz tomorrow"}}], "questions": ["..."]}}. label = a few words for the user, in their language.'
+    '"label": "Call Aziz tomorrow"}}], "questions": ["..."], "week_plan": false}}. label = a few words for the user, in their language.'
 )
 
 ANSWER_RULES = (
@@ -66,23 +71,31 @@ _WEEKLY = re.compile(r"\b(weekly\s+plan|plan\s+for\s+(the|this)\s+week|this\s+we
                      r"на\s+(эту\s+)?неделю|недельн\w*|план\s+на\s+неделю)\b", re.I)
 
 
-def week_deadline(text: str, today=None):
-    """'Weekly plan: …' -> this Sunday (written on a Sunday: next Sunday); None when it is not a weekly plan."""
-    head = "\n".join((text or "").strip().splitlines()[:2])
-    if not _WEEKLY.search(head):
-        return None
+def week_end(today=None):
+    """The deadline of a weekly plan: this Sunday (written on a Sunday: next Sunday)."""
     today = today or datetime.date.today()
     return today + datetime.timedelta(days=(6 - today.weekday()) or 7)
+
+
+def week_deadline(text: str, today=None):
+    """A heading that plainly says 'Weekly plan' -> week_end(); None otherwise. Only a backup for the reader's own
+    week_plan answer (a small fallback model sometimes forgets it)."""
+    head = "\n".join((text or "").strip().splitlines()[:2])
+    return week_end(today) if _WEEKLY.search(head) else None
 
 
 def is_long(text: str) -> bool:
     t = (text or "").strip()
     if not t or t.startswith("/"):
         return False
+    if len(t) >= LONG_CHARS:
+        return True
     lines = [x for x in t.splitlines() if x.strip()]
-    items = sum(1 for x in lines if _ITEM.match(x))
-    return (len(t) >= LONG_CHARS or (len(lines) >= LONG_LINES and len(t) >= 300)
-            or (items >= LIST_ITEMS and len(t) >= 80))
+    if len(lines) < 2 or len(t) < MIN_CHARS:
+        return False                     # one line ("call Aziz tomorrow") stays a chat command
+    if all(_MONEY_LINE.match(x) for x in lines):
+        return False                     # "-83000 taxi / -12000 coffee": the finance path takes it
+    return True                          # 2+ lines: the reader (an LLM) decides what is in it, not a word list
 
 
 # ------------------------------------------------------------------ recording what each item changed
@@ -207,7 +220,7 @@ def _safe(fn, *a):
 def _context(agent) -> str:
     from linda.tools.tasks import open_tasks_text
     import datetime
-    parts = [f"Today: {datetime.date.today()} ({datetime.date.today():%A})",
+    parts = [f"Today: {datetime.date.today()} ({datetime.date.today():%A}); end of this week: {week_end()}",
              f"Open tasks: {open_tasks_text(agent)}"]
     proj = Path(agent.data_dir) / "projects"
     if proj.is_dir():
@@ -258,7 +271,7 @@ def plan(agent, text, llm) -> dict | None:
         label = str(it.get("label") or "").strip()[:120] or _guess_label(tool, args)
         items.append({"tool": tool, "args": args, "label": label})
     qs = [str(q).strip() for q in (obj.get("questions") or []) if str(q).strip()][:10]
-    return {"items": items, "questions": qs}
+    return {"items": items, "questions": qs, "week_plan": obj.get("week_plan") is True}
 
 
 _NUM = re.compile(r"(?<![\d.,])(\d{1,3}(?:[ \u00a0\u202f.,]\d{3})+|\d+(?:[.,]\d+)?)\s*"
@@ -390,11 +403,12 @@ def handle(agent, tg, text) -> bool:
     if p is None or (not p["items"] and not p["questions"]):
         return False
     print(f"[digest] {len(p['items'])} items, {len(p['questions'])} questions")
-    week = week_deadline(text)
+    week = week_end() if p.get("week_plan") else week_deadline(text)
     if week:                                             # a weekly plan: its tasks are due this Sunday
         for it in p["items"]:
-            if it["tool"] == "task_add" and not it["args"].get("due"):
-                it["args"]["due"] = str(week)
+            due = str(it["args"].get("due") or "")[:10]
+            if it["tool"] == "task_add" and (not due or due <= str(datetime.date.today())):
+                it["args"]["due"] = str(week)            # models like to put "today" on undated items
     brain.tool_log = []
     agent.card_sent = False
     with muted(agent, text):

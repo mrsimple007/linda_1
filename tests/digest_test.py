@@ -73,6 +73,15 @@ assert digest.week_deadline("План на неделю:\n- a", mon) == sun and 
 assert digest.week_deadline("Today:\n- call the bank", mon) is None
 assert digest.week_deadline("Ideas\nline\nline\nthis week I was tired", mon) is None   # only the heading counts
 assert not digest.is_long("- 83000 taxi\n- 12000 coffee") and not digest.is_long("-83000 taxi\n-12000 coffee\n-5000 bus")
+# a weekly plan with plain lines (no bullets) is a list too: it was answered as chat and lost its Sunday deadline
+PLAIN = ("Weekly plan:\nVojdenie 3 hours driving\nChorshanba bollar bn yig'ilish - Vaucher\nClaude - travel skills "
+         "install and check, finance skills check, create a video for instagram (a new historical niche)")
+assert digest.is_long(PLAIN) and digest.is_long("Weekly plan:\nfinish the report")
+assert not digest.is_long("Note: buy milk") and not digest.is_long("call Aziz tomorrow")
+# any 2+ line message goes to the reader (the LLM decides what is in it); money lists and one-liners do not
+assert digest.is_long("call the bank\nbuy milk and bread") and digest.is_long("Haftalik reja\nkitob o'qish")
+assert not digest.is_long("83000 taxi\n12000 coffee") and not digest.is_long("ok\nthanks")
+assert digest.week_end(mon) == sun and digest.week_end(sun) == datetime.date(2027, 1, 3)
 
 # ---- a task keeps a project only when it fits
 from linda.tools.tasks import _task_add  # noqa: E402
@@ -149,6 +158,11 @@ from linda.tools.tasks import task_groups  # noqa: E402
 PLAN["items"] = [{"tool": "task_add", "args": {"title": "Make 2 reels for uzbek europe"}, "label": "Reels"},
                  {"tool": "task_add", "args": {"title": "Prep phds for Norway", "due": "2027-01-15"}, "label": "PhD"}]
 PLAN["questions"] = []
+PLAN["week_plan"] = True                     # the reader says it is a weekly plan, whatever the wording
+assert digest.handle(ag, FakeTG(), "Things for these days:\n• Make 2 reels for uzbek europe\n• Prep phds for Norway")
+assert str({r[1]: r[2] for r in ag.store.open_tasks()}["Make 2 reels for uzbek europe"])[:10] == str(digest.week_end())
+ag.store.x("DELETE FROM tasks")
+PLAN["week_plan"] = False                    # the reader forgot: the plain "Weekly plan" heading still counts
 assert digest.handle(ag, FakeTG(), WEEK)
 week_end = digest.week_deadline(WEEK)
 due = {r[1]: r[2] for r in ag.store.open_tasks()}
