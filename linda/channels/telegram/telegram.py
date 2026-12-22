@@ -102,17 +102,20 @@ def topic(tg, name):
 
 def snapshot():
     """Where this thread is sending now; restore(snap) in another thread sends there too."""
-    return getattr(_where, "origin", None), list(getattr(_where, "topics", None) or [])
+    return (getattr(_where, "origin", None), list(getattr(_where, "topics", None) or []),
+            getattr(_where, "question", None), _where.__dict__.setdefault("copied", set()))
 
 
 @contextlib.contextmanager
 def restore(snap):
-    old = getattr(_where, "origin", None), getattr(_where, "topics", None)
-    _where.origin, _where.topics = snap[0], list(snap[1])
+    names = ("origin", "topics", "question", "copied")
+    old = tuple(getattr(_where, n, None) for n in names)
+    _where.origin, _where.topics, _where.question, _where.copied = snap[0], list(snap[1]), snap[2], snap[3]
     try:
         yield
     finally:
-        _where.origin, _where.topics = old
+        for n, v in zip(names, old):
+            setattr(_where, n, v)
 
 
 def written_in(tg):
@@ -283,6 +286,9 @@ class Telegram:
         """chat_id (+ message_thread_id) for the next message: the topic asked for, else where the user wrote,
         else the group's General topic, else the private chat."""
         g = self.group_id
+        o = getattr(_where, "origin", None)
+        if o and str(o[0]) == str(self.chat_id):                         # written privately: answered privately
+            return {"chat_id": self.chat_id}
         if g and current_topic() == "general":                           # the group's General, on purpose
             return {"chat_id": g}
         tid = self.topic_id(current_topic()) if g else None
@@ -293,6 +299,38 @@ class Telegram:
             return {"chat_id": o[0], **({"message_thread_id": o[1]} if o[1] else {})}
         tid = self.topic_id(DEFAULT_TOPIC) if g else None                   # nothing else fits: Notes
         return {"chat_id": g, "message_thread_id": tid} if tid else {"chat_id": g or self.chat_id}
+
+    def _dests(self):
+        """Every place the next message goes. Written in the private chat: there, AND to the matching topic of the
+        group (Notes when none fits), so the group keeps everything in order. Otherwise just _dest()."""
+        o, g = getattr(_where, "origin", None), self.group_id
+        if not (o and str(o[0]) == str(self.chat_id) and g):
+            return [self._dest()]
+        t = current_topic()
+        if t == "general":
+            return [{"chat_id": self.chat_id}, {"chat_id": g}]
+        tid = self.topic_id(t) or self.topic_id(DEFAULT_TOPIC)
+        return [{"chat_id": self.chat_id}, {"chat_id": g, **({"message_thread_id": tid} if tid else {})}]
+
+    def _copy_question(self, d):
+        """Before the first answer in a topic, your private message itself is copied there (once per topic), so the
+        topic reads question, answer. PIN-like messages (digits only) are never copied."""
+        q = getattr(_where, "question", None)
+        if not q or str(d.get("chat_id")) == str(self.chat_id):
+            return
+        mid, text = q
+        if re.fullmatch(r"\s*\d{3,8}\s*", text or ""):
+            return
+        done = _where.__dict__.setdefault("copied", set())
+        key = (d.get("chat_id"), d.get("message_thread_id"), mid)
+        if key in done:
+            return
+        done.add(key)
+        try:
+            requests.post(self._url("copyMessage"), data={**d, "from_chat_id": self.chat_id, "message_id": mid,
+                                                          "disable_notification": "true"}, timeout=15)
+        except Exception as e:
+            print("[telegram] copy to the group failed:", repr(e)[:100])
 
     def create_topics(self):
         """Creates the topics from TOPICS that the group does not have yet (the bot must be an admin allowed to
@@ -368,36 +406,41 @@ class Telegram:
             return self.send_html(h, text)
         return self._send_plain(text)
 
-    def _send_plain(self, text):
+    def _send_plain(self, text, dests=None):
         if not text or not text.strip():
             print("[telegram] refused: empty text")
             return False
-        for i in range(0, len(text), 4000):
-            r = requests.post(self._url("sendMessage"),
-                              data={**self._dest(), "text": text[i:i + 4000]}, timeout=20)
-            r.raise_for_status()
+        for d in dests or self._dests():
+            self._copy_question(d)
+            for i in range(0, len(text), 4000):
+                r = requests.post(self._url("sendMessage"), data={**d, "text": text[i:i + 4000]}, timeout=20)
+                r.raise_for_status()
         print(f"[telegram] sent {len(text)} chars")
         return True
 
     def send_file(self, path, caption=""):
-        with open(path, "rb") as f:
-            r = requests.post(self._url("sendDocument"),
-                              data={**self._dest(), "caption": caption[:1024]},
-                              files={"document": f}, timeout=60)
-        r.raise_for_status()
+        for d in self._dests():
+            self._copy_question(d)
+            with open(path, "rb") as f:
+                r = requests.post(self._url("sendDocument"), data={**d, "caption": caption[:1024]},
+                                  files={"document": f}, timeout=60)
+            r.raise_for_status()
 
     def send_photo(self, photo, caption=""):
         """photo: an https URL (Telegram fetches it) or a local path. Caption in HTML. -> True if sent."""
-        data = {**self._dest(), "caption": caption[:1024], "parse_mode": "HTML"}
-        if str(photo).startswith(("http://", "https://")):
-            r = requests.post(self._url("sendPhoto"), data={**data, "photo": photo}, timeout=30)
-        else:
-            with open(photo, "rb") as f:
-                r = requests.post(self._url("sendPhoto"), data=data, files={"photo": f}, timeout=60)
-        if not r.ok:
-            print("[telegram] photo failed:", r.status_code, r.text[:150])
-            return False
-        return True
+        ok = True
+        for d in self._dests():
+            self._copy_question(d)
+            data = {**d, "caption": caption[:1024], "parse_mode": "HTML"}
+            if str(photo).startswith(("http://", "https://")):
+                r = requests.post(self._url("sendPhoto"), data={**data, "photo": photo}, timeout=30)
+            else:
+                with open(photo, "rb") as f:
+                    r = requests.post(self._url("sendPhoto"), data=data, files={"photo": f}, timeout=60)
+            if not r.ok:
+                print("[telegram] photo failed:", r.status_code, r.text[:150])
+                ok = False
+        return ok
 
     def download(self, file_id):
         """A file you sent to the bot -> bytes (Bot API limit: 20 MB)."""
@@ -413,17 +456,20 @@ class Telegram:
         if not body or not body.strip():
             print("[telegram] refused: empty text")
             return False
-        try:
-            for part in _chunks(body):
-                r = requests.post(self._url("sendMessage"), data={
-                    **self._dest(), "text": part, "parse_mode": "HTML",
-                    "link_preview_options": json.dumps({"is_disabled": True})}, timeout=20)
-                r.raise_for_status()
-            print(f"[telegram] sent html, {len(body)} chars")
-            return True
-        except Exception as e:
-            print("[telegram] html failed, sending plain:", repr(e)[:120])
-            return self._send_plain(plain or plain_of(body))
+        ok = True
+        for d in self._dests():
+            self._copy_question(d)
+            try:
+                for part in _chunks(body):
+                    r = requests.post(self._url("sendMessage"), data={
+                        **d, "text": part, "parse_mode": "HTML",
+                        "link_preview_options": json.dumps({"is_disabled": True})}, timeout=20)
+                    r.raise_for_status()
+            except Exception as e:
+                print("[telegram] html failed, sending plain:", repr(e)[:120])
+                ok = self._send_plain(plain or plain_of(body), [d]) and ok
+        print(f"[telegram] sent html, {len(body)} chars")
+        return ok
 
     def send_status(self, text):
         """A short 'working on it' line; returns its message id so it can be deleted when the answer is out."""
@@ -526,7 +572,7 @@ class Telegram:
                         m = u.get("message") or {}
                         chat = m.get("chat") or {}
                         if str(chat.get("id")) == str(self.chat_id):
-                            _where.origin = (self.chat_id, None)    # private chat: replies stay private
+                            _where.origin = (self.chat_id, None)    # private chat: replies here + the group topic
                         elif chat.get("type") in ("group", "supergroup") and \
                                 str((m.get("from") or {}).get("id")) == str(self.chat_id):
                             self.learn(m)                           # only YOUR messages in a group count
@@ -536,6 +582,9 @@ class Telegram:
                                              else None)
                         else:
                             continue
+                        _where.copied = set()
+                        _where.question = (m.get("message_id"), m.get("text") or m.get("caption") or "") \
+                            if str(chat.get("id")) == str(self.chat_id) else None
                         r = m.get("reply_to_message") or {}
                         _where.reply = (r.get("text") or r.get("caption") or "") if (r.get("from") or {}).get(
                             "is_bot") else ""                     # replying to one of Linda's messages

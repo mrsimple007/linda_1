@@ -751,14 +751,16 @@ def _background(tg, title, job):
     if not _busy.acquire(blocking=False):
         return tg.send_styled(title, icon="🎓", intro="I'm still on the last /norway job. I'll message you when it's done.")
 
+    from linda.channels.telegram.telegram import restore, snapshot, topic
+    where = snapshot()                                    # written privately: the letter comes there and to PhD
+
     def work():
-        from linda.channels.telegram.telegram import topic
         try:
-            with topic(tg, "phd"):                        # a new thread: the topic has to be set again here
+            with restore(where), topic(tg, "phd"):        # a new thread: where to send has to be set again here
                 job()
         except Exception as e:
             print("[phd]", repr(e)[:300])
-            with topic(tg, "phd"):
+            with restore(where), topic(tg, "phd"):
                 tg.send_styled(title, icon="🎓", intro=f"That didn't work: {str(e)[:300]}")
         finally:
             _busy.release()

@@ -71,8 +71,16 @@ th = threading.Thread(target=other)
 th.start()
 th.join()
 assert seen["before"] == {"chat_id": GROUP} and seen["inside"] == {"chat_id": GROUP, "message_thread_id": 9}
-T._where.origin = (OWNER, None)                                                  # private chat: replies stay private
+T._where.origin = (OWNER, None)                                                  # private chat: answered there...
 assert tg._dest() == {"chat_id": OWNER}
+assert tg._dests() == [{"chat_id": OWNER}, {"chat_id": GROUP}]                   # ...and in the group (no Notes here)
+with T.topic(tg, "finance"):
+    assert tg._dest() == {"chat_id": OWNER}
+    assert tg._dests() == [{"chat_id": OWNER}, {"chat_id": GROUP, "message_thread_id": 7}]
+with T.topic(tg, "general"):
+    assert tg._dests() == [{"chat_id": OWNER}, {"chat_id": GROUP}]
+T._where.origin = (GROUP, 9)                                                     # written in the group: only there
+assert tg._dests() == [{"chat_id": GROUP, "message_thread_id": 9}]
 T._where.origin = None
 
 # ---- every send uses the destination (no request leaves with the private chat id by mistake)
@@ -96,6 +104,35 @@ with T.topic(tg, "tasks"):
     tg.send_status("working")
     tg.typing()
 assert all(d["chat_id"] == GROUP and d["message_thread_id"] == 11 for _, d in sent), sent
+
+# ---- written privately: your message is copied into the topic once, then every answer goes to both places
+sent.clear()
+T._where.origin, T._where.question, T._where.copied = (OWNER, None), (555, "+50000 salary"), set()
+with T.topic(tg, "finance"):
+    tg.send_html("<b>Saved</b>")
+    tg.send("second answer")
+calls = [(u.rsplit("/", 1)[1], d.get("chat_id"), d.get("message_thread_id")) for u, d in sent]
+assert calls == [("sendMessage", OWNER, None), ("copyMessage", GROUP, 7), ("sendMessage", GROUP, 7),
+                 ("sendMessage", OWNER, None), ("sendMessage", GROUP, 7)], calls
+sent.clear()
+T._where.question, T._where.copied = (556, "4821"), set()                       # a PIN is never copied
+with T.topic(tg, "finance"):
+    tg.send("ok")
+assert [u.rsplit("/", 1)[1] for u, _ in sent] == ["sendMessage", "sendMessage"]
+snap = T.snapshot()
+T._where.origin = T._where.question = None
+seen = {}
+
+
+def in_thread():
+    with T.restore(snap):
+        seen["d"] = tg._dests()
+
+
+th = threading.Thread(target=in_thread)
+th.start()
+th.join()
+assert seen["d"] == [{"chat_id": OWNER}, {"chat_id": GROUP}], seen                # the PhD job thread: both places
 # ---- the user's 10 topics: names match, Notes is the default, saved items pick their topic
 tg4 = T.Telegram("tok", OWNER, topics_file=str(pathlib.Path(tmp) / "t4.json"))
 tg4.learned = {"group": GROUP, "names": {n: i for i, n in enumerate(
