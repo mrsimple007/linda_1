@@ -378,6 +378,8 @@ NUDGE_SYSTEM = (
     "(for example 'Random thought:', 'Hey, remember', 'I was looking through your notes and'). Plain text, no "
     "greeting, no list, no emoji, nothing that is not in the item.")
 NUDGE_SEEN_DAYS = 14
+SECRET = re.compile(r"pass(word|wd|code)?\b|parol|пароль|\bpin\b|token|api[ _-]?key|secret|login|card number|"
+                    r"karta raqam|cvv|\b\d{12,19}\b", re.I)          # never shown in a check-in (it may go to a group)
 
 
 def nudge_candidates(agent, today=None):
@@ -409,6 +411,8 @@ def nudge_candidates(agent, today=None):
         pass
     try:                                                       # things he asked Linda to remember
         for r in agent.store.q("SELECT id, text, ts FROM notes ORDER BY ts DESC LIMIT 200"):
+            if SECRET.search(r[1] or ""):
+                continue
             d = datetime.date.fromtimestamp(r[2]) if r[2] else None
             out.append((f"note:{r[0]}", "note you saved", r[1][:300], d, "a fact or note"))
     except Exception:

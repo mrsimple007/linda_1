@@ -132,4 +132,8 @@ a.store.db.execute("INSERT INTO notes(text, ts) VALUES ('My passport expires in 
 (tmp / "notes" / "it-course-notes.md").write_text("# IT course\n\n## Week 3: SQL joins\n")
 c = {x[0]: x for x in proactive.nudge_candidates(a, today)}
 assert c["note:1"][2] == "My passport expires in 2028" and "ref:it-course-notes:week 3: sql joins" in c
+a.store.db.execute("INSERT INTO notes(text, ts) VALUES ('x@proton.me and password Abc123 are recorded', ?)", (now,))
+a.store.db.execute("INSERT INTO notes(text, ts) VALUES ('Card 8600123412341234 for rent', ?)", (now,))
+c = {x[0]: x for x in proactive.nudge_candidates(a, today)}
+assert "note:2" not in c and "note:3" not in c                                  # secrets never become a check-in
 print("all topic feature tests passed")
