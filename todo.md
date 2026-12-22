@@ -61,7 +61,7 @@ python check_setup.py        # keys, models, folders, mic (makes one real Gemini
 |---|---|---|---|
 | 1 | ✅ ~~Scheduler does not run in bot-only mode~~ **fixed 2026-12-12**: `telegram_bot.py run` starts it by default (`--no-scheduler` to skip); a file lock (`logs/.scheduler.lock`) lets only one process (bot or server.py) run it | | |
 | 2 | 🔴 **Messages sent while the bot is offline are dropped.** `Telegram.listen()` → `skip_backlog()` jumps past every waiting update at start | A finance entry or task sent while the Mac slept is silently lost | Process the backlog (or only messages from the last N hours) and say "catching up on 3 messages" |
-| 3 | 🔴 **No automatic backups** of `~/LindaData/linda.db` (finance, clients, tasks); only hand-made `.bak` copies | One bad write or disk problem loses months of data | Daily `sqlite3 .backup` with rotation (7 daily + 4 weekly), ideally to iCloud/another disk |
+| 3 | ✅ ~~No automatic backups~~ **fixed 2026-12-22**: scheduler job `backup` (first chance after 03:00) zips a checked copy of `linda.db` + `data/` to iCloud Drive/Linda backups, keeps 7 daily + 4 weekly, Telegram alert if it fails; by hand `python -m linda.backup` (`list`) | | |
 | 4 | 🔴 **Bot not installed as a service** | Does not come back after a crash or reboot; `logs/telegram_bot.log` stale since 19 Nov | `python telegram_bot.py install --awake` (inside the venv), after problem 1 is fixed |
 | 5 | 🟡 Provider `gemini-1` reads `GEMINI_API_KEY_1`, but `.env` has `GEMINI_API_KEY` | That fallback is silently disabled | `key_env: GEMINI_API_KEY` in `config.yaml` |
 | 6 | 🟡 Default `db_path` in `linda/config.py` is the repo-relative `linda.db`; finance merges a stray repo `linda.db` into the real DB at start | Any script/test using defaults writes to a repo DB that is then merged (happened 2026-11-24) | Default to `~/LindaData/linda.db`, or merge only with a confirmation |
@@ -79,7 +79,7 @@ python check_setup.py        # keys, models, folders, mic (makes one real Gemini
 ### P0: don't lose anything (this week)
 1. Scheduler in bot mode (problem 1), then install the bot as a service (problem 4).
 2. Process the Telegram backlog instead of skipping it (problem 2).
-3. Daily DB backups with rotation (problem 3).
+3. ✅ Daily DB backups with rotation (problem 3), done 2026-12-22.
 4. Fix `gemini-1` key name and the default `db_path` (problems 5, 6).
 
 ### P1: more useful every day
