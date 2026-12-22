@@ -32,7 +32,9 @@ DEFAULTS = {
     "brain": {"history_turns": 8},
     "server": {"host": "127.0.0.1", "port": 4700, "open_browser": True, "browser": "Google Chrome", "app_mode": True},
     "stt": {"model": "mlx-community/whisper-large-v3-turbo", "refine_with_gemini": True},
-    "tts": {"engine": "edge", "edge_rate": "+10%", "say_rate": 190, "voices": {
+    "tts": {"engine": "edge", "edge_rate": "+10%", "say_rate": 190,
+            "elevenlabs": {"model": "eleven_flash_v2_5", "speed": 1.0, "stability": 0.5, "similarity": 0.75},
+            "voices": {
         "en": {"edge": "en-US-AriaNeural", "say": "Samantha"},
         "ru": {"edge": "ru-RU-SvetlanaNeural", "say": "Milena"},
         "uz": {"edge": "uz-UZ-MadinaNeural", "say": "Samantha"}}},

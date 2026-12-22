@@ -1,10 +1,13 @@
-"""Speech output. edge-tts (online, has ru/uz/en voices) with macOS `say` as fallback.
+"""Speech output. engine "elevenlabs" (online, needs ELEVENLABS_API_KEY) falls back to edge-tts,
+edge-tts (online, has ru/uz/en voices) falls back to macOS `say`.
 Sentences are synthesized ahead of playback so speech flows without gaps."""
 import asyncio, concurrent.futures, hashlib, os, pathlib, queue, re, shutil, subprocess, tempfile, threading, time
 from linda.util import online
 
 CACHE = pathlib.Path.home() / "Library" / "Caches" / "linda_tts"     # short phrases: synthesized once, then instant
 CACHE_MAX_CHARS = 80
+ELEVEN_URL = "https://api.elevenlabs.io/v1/text-to-speech/{}?output_format=mp3_44100_128"
+_eleven_off_until = 0.0          # after a quota/key error ElevenLabs is skipped for a while (edge-tts speaks)
 SENTENCE = re.compile(r"(?<=[.!?…])\s+(?=\S)")
 
 
@@ -41,6 +44,44 @@ def detect_lang(text, hint="en"):
         return "uz"
     return "en"
 
+def eleven_voice(cfg, lang):
+    """ElevenLabs voice id for this language, or None when ElevenLabs should not speak it."""
+    if cfg.get("engine") != "elevenlabs" or not os.environ.get("ELEVENLABS_API_KEY"):
+        return None
+    if time.time() < _eleven_off_until:
+        return None
+    return (cfg.get("voices", {}).get(lang) or {}).get("eleven") or None
+
+
+def eleven_synth(cfg, text, lang):
+    """-> mp3 bytes, or None (no key / no voice for this language / quota used up / error): caller uses edge-tts."""
+    global _eleven_off_until
+    vid = eleven_voice(cfg, lang)
+    if not vid:
+        return None
+    import requests
+    e = cfg.get("elevenlabs") or {}
+    model = e.get("model", "eleven_flash_v2_5")
+    body = {"text": text, "model_id": model,
+            "voice_settings": {"stability": e.get("stability", 0.5), "similarity_boost": e.get("similarity", 0.75),
+                               "speed": e.get("speed", 1.0)}}
+    if "v2_5" in model:                       # only the v2.5 models accept a forced language
+        body["language_code"] = lang
+    try:
+        r = requests.post(ELEVEN_URL.format(vid), json=body, timeout=e.get("timeout_s", 15),
+                          headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"], "accept": "audio/mpeg"})
+    except Exception as ex:
+        print("[tts] elevenlabs unreachable, edge-tts instead:", ex)
+        return None
+    if r.status_code == 200 and r.content:
+        return r.content
+    pause = 60 if r.status_code == 429 else 3600 if r.status_code in (401, 402, 403) or "quota" in r.text else 0
+    _eleven_off_until = time.time() + pause
+    print(f"[tts] elevenlabs {r.status_code} ({r.text[:120]}), edge-tts instead"
+          + (f" for {pause // 60} min" if pause else ""))
+    return None
+
+
 class Speaker:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -67,7 +108,7 @@ class Speaker:
                 gen = self.gen
                 self.n += 1
                 n = self.n
-            fut = self.pool.submit(self._synth, part, voice, gen, n)
+            fut = self.pool.submit(self._synth, part, voice, gen, n, lang)
             self.play_q.put((part, voice, fut, gen))
 
     async def _edge(self, text, voice, path):
@@ -82,14 +123,29 @@ class Speaker:
     def _cached(self, text, voice):
         if len(text) > CACHE_MAX_CHARS:
             return None
-        key = hashlib.sha1(f"{voice}|{self.cfg['edge_rate']}|{text}".encode()).hexdigest()
+        rate = self.cfg.get("elevenlabs", {}) if voice.startswith("eleven:") else self.cfg["edge_rate"]
+        key = hashlib.sha1(f"{voice}|{rate}|{text}".encode()).hexdigest()
         return CACHE / f"{key}.mp3"
 
-    def _synth(self, text, voice, gen, n):
+    def _synth(self, text, voice, gen, n, lang="en"):
         """-> mp3 path, or None for macOS `say`."""
-        if self.cfg["engine"] != "edge" or gen != self.gen:
+        if self.cfg["engine"] not in ("edge", "elevenlabs") or gen != self.gen:
             return None
         t0, path = time.time(), os.path.join(self.tmp, f"{n}.mp3")
+        vid = eleven_voice(self.cfg, lang)
+        if vid:                                   # ElevenLabs first; short phrases cached (saves credits)
+            hit = self._cached(text, "eleven:" + vid)
+            if hit and hit.exists():
+                shutil.copyfile(hit, path)
+                return path
+            if online():
+                audio = eleven_synth(self.cfg, text, lang)
+                if audio:
+                    pathlib.Path(path).write_bytes(audio)
+                    if hit:
+                        shutil.copyfile(path, hit)
+                    print(f"[tts] elevenlabs {time.time() - t0:.2f}s: {text[:40]!r}")
+                    return path
         hit = self._cached(text, voice["edge"])
         try:
             if hit and hit.exists():

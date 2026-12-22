@@ -139,6 +139,12 @@ class Bridge:
         t = self.cfg["tts"]
         if t.get("engine") == "browser":
             return {"type": "speak_local", "text": text, "lang": lang}
+        from linda.voice.tts import eleven_synth, eleven_voice
+        if eleven_voice(t, lang):
+            audio = await asyncio.to_thread(eleven_synth, t, text, lang)
+            if audio:
+                return {"type": "audio", "mime": "audio/mpeg", "b64": base64.b64encode(audio).decode(),
+                        "text": text, "lang": lang}
         import edge_tts
         buf = bytearray()
         async for ch in edge_tts.Communicate(text, t["voices"][lang]["edge"], rate=t["edge_rate"]).stream():
