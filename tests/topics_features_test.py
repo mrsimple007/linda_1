@@ -73,7 +73,7 @@ I = T.item_topic
 assert I("song_status") == "music" and I("project_ideas") == "projects"
 assert I("task_add", {"title": "Learn Alpacer - Idea 10 on piano", "project": "Linda"}) == "music"
 assert I("task_add", {"title": "Push the reels", "project": "simple quizzer bot"}) == "projects"
-assert I("task_add", {"title": "Learn 16 tickets", "project": "drivers-licence-preparation"}) == "reminders"
+assert I("task_add", {"title": "Learn 16 tickets", "project": "drivers-licence-preparation"}) == "tasks"
 assert I("task_add", {"title": "Fix login", "project": "MenVaSen"}) == "projects"
 
 # ---- General on purpose, and which topic a message was written in

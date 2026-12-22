@@ -462,6 +462,10 @@ def undo(agent, which) -> list:
 
 
 # ------------------------------------------------------------------ Telegram
+class _NoAdvice(Exception):
+    pass
+
+
 def handle(agent, tg, text, where="") -> bool:
     """True when the long message was handled here; False = let the normal flow take it (LLM down, nothing found)."""
     brain = getattr(agent, "brain", None)
@@ -495,6 +499,8 @@ def handle(agent, tg, text, where="") -> bool:
     saved_list = "\n".join(f"- {it['label']}" for it in p["items"] if it.get("ok")) or "(nothing)"
     qs = "\n".join(f"- {q}" for q in p["questions"]) or "(no direct questions)"
     try:
+        if not p["questions"] and len(p["items"]) < 3 and len(text) < LONG_CHARS:
+            raise _NoAdvice                                # a short message: the card says it all, no advice
         with muted(agent, text) as mute:
             brain.read_only, brain.extra_rules = True, ANSWER_RULES
             try:
@@ -502,6 +508,8 @@ def handle(agent, tg, text, where="") -> bool:
             finally:
                 brain.read_only, brain.extra_rules = False, ""
             answer = " ".join(mute.lines).strip() if ok else ""
+    except _NoAdvice:
+        pass
     except Exception as e:
         print("[digest answer]", repr(e)[:200])
 
@@ -525,7 +533,7 @@ def handle(agent, tg, text, where="") -> bool:
     with topic(tg, items_topic(saved or [(it["tool"], it.get("args") or {}) for it in p["items"]])):
         tg.send_styled("Read your message", [(f"Saved {sum(1 for it in p['items'] if it.get('ok'))} "
                                                f"of {len(p['items'])}", lines)] if lines else [],
-                       footer=footer, icon="🧾", intro=answer or ("Nothing to answer." if not lines else ""))
+                       footer=footer, icon="🧾", intro=answer or ("" if lines else "Nothing to answer."))
     try:
         from linda.memory import history
         history.log_turn(agent.cfg, text, getattr(agent, "lang", "en"), [it["tool"] for it in p["items"]],

@@ -175,9 +175,9 @@ def _notes_command(agent, tg, rest):
 DIRECT = {"idea": "idea", "goal": "goal", "profile": "profile", "task": "task", "journal": "journal", "note": "note"}
 
 
-CMD_TOPIC = {"norway": "phd", "phd": "phd", "tasks": "reminders", "done": "reminders", "plan": "reminders",
-             "plans": "reminders", "task": "reminders", "reminders": "reminders", "today": "reminders",
-             "birthdays": "reminders", "review": "general", "goal": "goals", "idea": "ideas", "note": "notes",
+CMD_TOPIC = {"norway": "phd", "phd": "phd", "tasks": "tasks", "done": "tasks", "plan": "tasks",
+             "plans": "tasks", "task": "tasks", "reminders": "tasks", "today": "tasks",
+             "birthdays": "tasks", "review": "general", "goal": "goals", "idea": "ideas", "note": "notes",
              "notes": "notes", "memory": "notes", "journal": "notes", "profile": "notes", "summary": "finance",
              "stats": "projects", "client": "clients", "clients": "clients", "client_undo": "clients",
              "followups": "clients", "chess": "chess", "puzzle": "chess", "songs": "music"}

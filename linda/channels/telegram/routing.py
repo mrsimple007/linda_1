@@ -189,7 +189,7 @@ def _on_text(agent, tg, text, money, topic):
     where = "\n".join(x for x in (f"Written in the topic: {_TOPICS[here][0]}" if here else "",
                                    f"Replying to Linda's message: {reply[:1500]}" if reply else "") if x)
     # in Piano/Guitar, Ideas, Projects, Goals and Reminders even one line is read by the AI, with the topic as a hint
-    by_topic = here in ("music", "ideas", "projects", "goals", "reminders") and not t.startswith("/")
+    by_topic = here in ("music", "ideas", "projects", "goals", "reminders", "tasks", "notes") and not t.startswith("/")
     if not getattr(agent, "_fin_pending", None) and (by_topic or digest.is_long(t)) and not TX_ENTRY.match(t):
         from linda.business import clients
         if not clients.looks_like_client(t) and digest.handle(agent, tg, t, where):   # pasted client cards keep their path

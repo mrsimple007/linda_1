@@ -26,7 +26,8 @@ _where = threading.local()        # .topics: stack of topic names; .origin: (cha
 
 # topic key -> (name Linda gives it when it creates the topic, words a topic's name may contain, in any language)
 TOPICS = {
-    "reminders": ("⏰ Reminders", ("remind", "eslat", "напомин", "task", "todo", "vazifa", "задач")),
+    "reminders": ("⏰ Reminders", ("remind", "eslat", "напомин")),          # only the unexpected check-ins
+    "tasks": ("✅ Tasks", ("task", "todo", "to-do", "vazifa", "задач")),
     "finance": ("💰 Finance", ("financ", "money", "moliya", "pul", "финанс", "деньг")),
     "phd": ("🎓 PhD", ("phd", "norway", "academ", "doktor", "аспиран")),
     "projects": ("🚀 Projects", ("project", "loyiha", "проект")),
@@ -35,19 +36,19 @@ TOPICS = {
     "goals": ("🎯 Goals", ("goal", "maqsad", "цел")),
     "music": ("🎹 Piano/Guitar", ("piano", "guitar", "music", "musiqa", "пианин", "гитар", "музык")),
     "chess": ("♟️ Chess", ("chess", "shaxmat", "шахмат")),
-    "notes": ("📝 Notes", ("note", "qayd", "замет")),            # everything that fits no other topic
+    "notes": ("📝 Notes", ("note", "qayd", "замет")),            # notes, facts, journal: only what he saves as such
 }
 TOPIC_WORDS = {k: v[1] for k, v in TOPICS.items()}
-ALIAS = {"tasks": "reminders", "practice": "music"}           # older names used in the code
-DEFAULT_TOPIC = "notes"
+ALIAS = {"practice": "music"}                                 # older names used in the code
+DEFAULT_TOPIC = None                                          # nothing fits: the group's General
 
 # what was saved -> topic. Kinds are filing types (idea, task...) or tool names (task_add, save_note...)
 # Projects = the user's products. A task under another project (driving licence, IT course...) is a reminder.
 PRODUCTS = ("linda", "jarvis", "simplequizzer", "simpleslides", "simplestudy", "simplelearn", "menvasen", "lingomatch",
             "simplepresentation")
 MUSIC_WORDS = re.compile(r"piano|guitar|pianino|gitara|гитар|пианин|song|qo'?shiq|chord|akkord", re.I)
-KIND_TOPIC = {"song_status": "music", "song_add": "music", "project_ideas": "projects", "idea": "ideas", "goal": "goals", "task": "reminders", "task_add": "reminders", "task_done": "reminders",
-              "done": "reminders", "progress": "projects", "log_progress": "projects", "practice_log": "music",
+KIND_TOPIC = {"song_status": "music", "song_add": "music", "project_ideas": "projects", "idea": "ideas", "goal": "goals", "task": "tasks", "task_add": "tasks", "task_done": "tasks",
+              "done": "tasks", "progress": "projects", "log_progress": "projects", "practice_log": "music",
               "finance_entry": "finance", "client_add": "clients", "journal": "notes", "journal_add": "notes",
               "note": "notes", "remember": "notes", "profile": "notes", "save_reference": "notes"}
 PHD_WORDS = re.compile(r"phd|norway|doktor|motivation letter", re.I)
@@ -297,7 +298,7 @@ class Telegram:
         o = getattr(_where, "origin", None)
         if o:
             return {"chat_id": o[0], **({"message_thread_id": o[1]} if o[1] else {})}
-        tid = self.topic_id(DEFAULT_TOPIC) if g else None                   # nothing else fits: Notes
+        tid = self.topic_id(DEFAULT_TOPIC) if g else None                   # nothing else fits: General
         return {"chat_id": g, "message_thread_id": tid} if tid else {"chat_id": g or self.chat_id}
 
     def _dests(self):
@@ -314,8 +315,8 @@ class Telegram:
         return [{"chat_id": self.chat_id}, {"chat_id": g, **({"message_thread_id": tid} if tid else {})}]
 
     def _copy_question(self, d):
-        """Before the first answer in a topic, your private message itself is copied there (once per topic), so the
-        topic reads question, answer. PIN-like messages (digits only) are never copied."""
+        """Before the first answer in a topic, your private message itself is forwarded there (once per topic), so
+        the topic reads question, answer, and shows it is yours. PIN-like messages (digits only) never go there."""
         q = getattr(_where, "question", None)
         if not q or str(d.get("chat_id")) == str(self.chat_id):
             return
@@ -328,7 +329,7 @@ class Telegram:
             return
         done.add(key)
         try:
-            requests.post(self._url("copyMessage"), data={**d, "from_chat_id": self.chat_id, "message_id": mid,
+            requests.post(self._url("forwardMessage"), data={**d, "from_chat_id": self.chat_id, "message_id": mid,
                                                           "disable_notification": "true"}, timeout=15)
         except Exception as e:
             print("[telegram] copy to the group failed:", repr(e)[:100])

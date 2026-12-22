@@ -114,7 +114,7 @@ with T.topic(tg, "finance"):
     tg.send_html("<b>Saved</b>")
     tg.send("second answer")
 calls = [(u.rsplit("/", 1)[1], d.get("chat_id"), d.get("message_thread_id")) for u, d in sent]
-assert calls == [("sendMessage", OWNER, None), ("copyMessage", GROUP, 7), ("sendMessage", GROUP, 7),
+assert calls == [("sendMessage", OWNER, None), ("forwardMessage", GROUP, 7), ("sendMessage", GROUP, 7),
                  ("sendMessage", OWNER, None), ("sendMessage", GROUP, 7)], calls
 sent.clear()
 T._where.question, T._where.copied = (556, "4821"), set()                       # a PIN is never copied
@@ -135,22 +135,23 @@ th = threading.Thread(target=in_thread)
 th.start()
 th.join()
 assert seen["d"] == [{"chat_id": OWNER}, {"chat_id": GROUP}], seen                # the PhD job thread: both places
-# ---- the user's 10 topics: names match, Notes is the default, saved items pick their topic
+# ---- the user's 11 topics: names match, General is the default, saved items pick their topic
 tg4 = T.Telegram("tok", OWNER, topics_file=str(pathlib.Path(tmp) / "t4.json"))
 tg4.learned = {"group": GROUP, "names": {n: i for i, n in enumerate(
-    ["Chess", "Ideas", "Projects", "Clients", "PhD", "Finance", "Piano/Guitar", "Notes", "Goals", "Reminders"], 2)}}
+    ["Chess", "Ideas", "Projects", "Clients", "PhD", "Finance", "Piano/Guitar", "Notes", "Goals", "Reminders",
+     "✅ Tasks"], 2)}}
 want = {"chess": 2, "ideas": 3, "projects": 4, "clients": 5, "phd": 6, "finance": 7, "music": 8, "notes": 9,
-        "goals": 10, "reminders": 11, "tasks": 11, "practice": 8}
+        "goals": 10, "reminders": 11, "tasks": 12, "practice": 8}
 assert {k: tg4.topic_id(k) for k in want} == want, {k: tg4.topic_id(k) for k in want}
 T._where.origin = None
-assert tg4._dest() == {"chat_id": GROUP, "message_thread_id": 9}                 # nothing fits: Notes
+assert tg4._dest() == {"chat_id": GROUP}                                         # nothing fits: General
 T._where.origin = (GROUP, 4)
 assert tg4._dest() == {"chat_id": GROUP, "message_thread_id": 4}                 # a reply stays where you wrote
 T._where.origin = None
 I = T.item_topic
 assert I("idea") == "ideas" and I("goal") == "goals" and I("journal") == "notes" and I("note") == "notes"
 assert I("save_note", {"file": "ideas"}) == "ideas" and I("save_note", {"file": "profile"}) == "notes"
-assert I("task_add", {"title": "Call Aziz"}) == "reminders"
+assert I("task_add", {"title": "Call Aziz"}) == "tasks" and I("task_done") == "tasks"
 assert I("task_add", {"title": "Post a reel", "project": "SimpleQuizzer"}) == "projects"
 assert I("task", {"text": "Prep phds for Norway", "project": ""}) == "phd"
 assert I("log_progress", {"project": "SimpleSlides"}) == "projects" and I("finance_entry") == "finance"
