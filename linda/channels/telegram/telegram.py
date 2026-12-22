@@ -102,17 +102,30 @@ def topic(tg, name):
         stack.pop()
 
 
+@contextlib.contextmanager
+def only(where):
+    """'private': the private chat only (working messages, errors); 'group': the group topic only (search results).
+    A message written in the group is still answered in the group."""
+    old = getattr(_where, "only", None)
+    _where.only = where
+    try:
+        yield
+    finally:
+        _where.only = old
+
+
 def snapshot():
     """Where this thread is sending now; restore(snap) in another thread sends there too."""
     return (getattr(_where, "origin", None), list(getattr(_where, "topics", None) or []),
-            getattr(_where, "question", None), _where.__dict__.setdefault("copied", set()))
+            getattr(_where, "question", None), _where.__dict__.setdefault("copied", set()), getattr(_where, "only", None))
 
 
 @contextlib.contextmanager
 def restore(snap):
-    names = ("origin", "topics", "question", "copied")
+    names = ("origin", "topics", "question", "copied", "only")
     old = tuple(getattr(_where, n, None) for n in names)
-    _where.origin, _where.topics, _where.question, _where.copied = snap[0], list(snap[1]), snap[2], snap[3]
+    _where.origin, _where.topics, _where.question, _where.copied, _where.only = (snap[0], list(snap[1]), snap[2],
+                                                                                 snap[3], snap[4])
     try:
         yield
     finally:
@@ -311,11 +324,15 @@ class Telegram:
         o, g = getattr(_where, "origin", None), self.group_id
         if not g or (o and str(o[0]) != str(self.chat_id)):
             return [self._dest()]
+        mode = getattr(_where, "only", None)
+        if mode == "private":
+            return [{"chat_id": self.chat_id}]
         t = current_topic()
         if t == "general":
-            return [{"chat_id": self.chat_id}, {"chat_id": g}]
+            return [{"chat_id": g}] if mode == "group" else [{"chat_id": self.chat_id}, {"chat_id": g}]
         tid = self.topic_id(t) or self.topic_id(DEFAULT_TOPIC)
-        return [{"chat_id": self.chat_id}, {"chat_id": g, **({"message_thread_id": tid} if tid else {})}]
+        group = {"chat_id": g, **({"message_thread_id": tid} if tid else {})}
+        return [group] if mode == "group" else [{"chat_id": self.chat_id}, group]
 
     def _copy_question(self, d):
         """Before the first answer in a topic, your private message itself is forwarded there (once per topic), so

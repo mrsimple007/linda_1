@@ -7,6 +7,7 @@
 
 Facts about the user, scoring rules and writing rules live in <data_dir>/phd/context.md (personal, not in the repo).
 Never applies, emails or contacts anyone: it only finds, saves and drafts."""
+import contextlib
 import calendar
 import datetime
 import html as htmllib
@@ -304,8 +305,39 @@ def result_of(word):
 
 _RW = "|".join(p for _, p in RESULT_WORDS)
 _REFW = r"(?:(?:s(?:heet)?\s?[123]|norway|norge|germany|deutschland)\s*(?:row\s*|[-:]\s*)?|row\s*)?[aA]?\d{1,4}"
-RESULT_MSG = re.compile(rf"^\s*(?:({_REFW})\s*[-–—:,]?\s*({_RW})|({_RW})\s*[-–—:,]?\s*(?:for\s+|at\s+)?({_REFW}))"
+_DAY = (r"\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}\.?(?:\s+\d{4})?|"
+        r"[a-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?|today|yesterday|bugun|kecha|сегодня|вчера")
+RESULT_MSG = re.compile(rf"^\s*(?:(?P<ref1>{_REFW})\s*[-–—:,]?\s*(?P<res1>{_RW})|(?P<res2>{_RW})\s*[-–—:,]?\s*"
+                        rf"(?:for\s+|at\s+)?(?P<ref2>{_REFW}))(?:\s*[-–—:,]?\s*(?:on\s+|at\s+)?(?P<day>{_DAY}))?"
                         r"\s*[.!]*\s*$", re.I)
+
+
+def parse_day(text, today=None):
+    """The day the email came: '20.12', '20.12.2026', '18 Dec', 'yesterday', 'kecha' -> date (a day/month without a
+    year that would be in the future is last year's). None when it is not a date."""
+    today = today or datetime.date.today()
+    t = (text or "").strip().lower().rstrip(".")
+    if t in ("today", "bugun", "сегодня"):
+        return today
+    if t in ("yesterday", "kecha", "вчера"):
+        return today - datetime.timedelta(days=1)
+    m = re.fullmatch(r"(\d{1,2})[./-](\d{1,2})", t)
+    if m:
+        try:
+            d = datetime.date(today.year, int(m[2]), int(m[1]))
+        except ValueError:
+            return None
+        return d if d <= today else d.replace(year=today.year - 1)
+    d = parse_deadline(t if re.search(r"\d{4}", t) else f"{t} {today.year}")
+    if d and d > today and not re.search(r"\d{4}", t):
+        d = d.replace(year=today.year - 1)
+    return d
+
+
+def result_parts(cfg, m):
+    """A RESULT_MSG match -> (ref, result, day or None)."""
+    return (parse_ref(cfg, m["ref1"] or m["ref2"]), result_of(m["res1"] or m["res2"]),
+            parse_day(m["day"]) if m["day"] else None)
 
 
 def find_row(rows, what):
@@ -408,11 +440,11 @@ def week_stats(cfg, start, end, sheets=None):
     return out
 
 
-def mark_result(agent, tg, ref, result):
+def mark_result(agent, tg, ref, result, day=None):
     from linda.channels.telegram.telegram import esc
     label = ref_label(agent.cfg, ref)
     try:
-        text, title = Sheet(agent.cfg, ref[0]).mark_result(ref[1], result)
+        text, title = Sheet(agent.cfg, ref[0]).mark_result(ref[1], result, day)
     except Exception as e:
         return tg.send_styled("Result", icon="⚠️", intro=esc(str(e)))
     icon = {"interview": "🎉", "offer": "🏆", "task": "📝", "rejected": "📭"}[result]
@@ -426,12 +458,12 @@ def telegram_text(agent, tg, text):
     """Plain 'I applied' after a letter: mark that row; 'norway 3 interview': write the result. -> True if handled."""
     r = RESULT_MSG.match(text or "")
     if r:
-        ref, result = parse_ref(agent.cfg, r[1] or r[4]), result_of(r[2] or r[3])
+        ref, result, day = result_parts(agent.cfg, r)
         if ref and result:
-            print(f"[phd] {result} -> {ref}")
+            print(f"[phd] {result} -> {ref} ({day or 'today'})")
             from linda.channels.telegram.telegram import topic
             with topic(tg, "phd"):
-                mark_result(agent, tg, ref, result)
+                mark_result(agent, tg, ref, result, day)
             return True
     m = APPLIED.match(text or "") or APPLIED_AFTER.match(text or "")
     if not m:
@@ -1233,8 +1265,8 @@ HELP = ("🔎 /norway find: new PhD positions and ML/AI jobs in Norway (Jobbnorg
         "✍️ /letter norway 2: a letter for row 2 of the Norway sheet (/letter germany 4, or /letter 117 for Sheet1), "
         "a link, or a pasted ad. Or reply /letter to any message about a position\n"
         "✅ /applied norway 2: mark a row as applied (or just write \"applied\" after a letter)\n"
-        "🎉 /result norway 2 interview: write what came back (interview, rejected, offer, task), or just "
-        "\"norway 2 interview\"")
+        "🎉 /result norway 2 interview 20.12: what came back (interview, rejected, offer, task) and the day the email "
+        "came (today when left out), or just \"norway 2 interview 20.12\"")
 
 
 def _short(text, n=90):
@@ -1273,8 +1305,11 @@ def send_letter(tg, letter):
 
 
 def _background(tg, title, job):
+    from linda.channels.telegram.telegram import only
     if not _busy.acquire(blocking=False):
-        return tg.send_styled(title, icon="🎓", intro="I'm still on the last /norway job. I'll message you when it's done.")
+        with only("private"):
+            return tg.send_styled(title, icon="🎓", intro="I'm still on the last search or letter. Try again when "
+                                                          "it's done.")
 
     from linda.channels.telegram.telegram import restore, snapshot, topic
     where = snapshot()                                    # written privately: the letter comes there and to PhD
@@ -1285,7 +1320,7 @@ def _background(tg, title, job):
                 job()
         except Exception as e:
             print("[phd]", repr(e)[:300])
-            with restore(where), topic(tg, "phd"):
+            with restore(where), topic(tg, "phd"), only("private"):
                 tg.send_styled(title, icon="🎓", intro=f"That didn't work: {str(e)[:300]}")
         finally:
             _busy.release()
@@ -1300,7 +1335,10 @@ def telegram_command(agent, tg, rest, cmd="norway"):
     from linda.channels.telegram.telegram import topic
     if cmd in COMMANDS:
         rest = f"{COMMANDS[cmd]} {rest}".strip()
-    with topic(tg, "phd"):
+    from linda.channels.telegram.telegram import only
+    sub = (rest.split() or [""])[0].lower()
+    group = sub in ("find", "search", "scan", "letter", "applied", "apply", "done", "result")
+    with topic(tg, "phd"), (contextlib.nullcontext() if group else only("private")):   # lists and help: private
         return _command(agent, tg, rest, "germany" if cmd == "germany" else "norway")
 
 
@@ -1317,11 +1355,18 @@ def _command(agent, tg, rest, region="norway"):
         at = int(m[1]) if m else None
         reg = REGIONS[region]
         title = f"{reg['country']}: search"
-        tg.send_styled(title, icon="🔎", intro=f"Scanning {reg['sources']} for PhD positions and ML/AI jobs. Reading "
-                                               "the ads takes a few minutes, I'll message you with the results.")
+        from linda.channels.telegram.telegram import _where, only
+        asked = getattr(_where, "origin", None) is not None      # the weekly run has no one to tell it started
+
+        def say(text):                                    # working messages: the private chat only
+            if asked:
+                with only("private"):
+                    tg.send_styled(title, icon="🔎", intro=esc(text))
+        say(f"Scanning {reg['sources']} for PhD positions and ML/AI jobs. Reading the ads takes a few minutes, "
+            "the results go to the PhD & Jobs topic.")
 
         def job():
-            r = find(agent, at, progress=lambda s: tg.send_styled(title, icon="🔎", intro=esc(s)), region=region)
+            r = find(agent, at, progress=say, region=region)
             lines = [f"⭐ {j['fit']} · {j.get('kind', 'PhD')} · {esc(short_uni(j['employer']))}\n"
                      f"     {esc(_short(j['title'], 80))}\n"
                      f"     📅 {_when_line(j['deadline'])} · <a href=\"{esc(j['link'])}\">link</a>"
@@ -1343,7 +1388,8 @@ def _command(agent, tg, rest, region="norway"):
             near = deadlines(agent.cfg)
             if near:
                 sections.append(("Nearest deadlines", deadline_lines(near)))
-            tg.send_styled(title, sections, icon="🎓", intro=esc(intro))
+            with only("group"):                               # the results: the PhD & Jobs topic only
+                tg.send_styled(title, sections, icon="🎓", intro=esc(intro))
             if r.get("tsv"):
                 tg.send_file(str(r["tsv"]), caption=f"Insert {len(r['kept'])} rows at row {r['paste_at']}, "
                                                     f"then paste this into A{r['paste_at']}.")
@@ -1355,7 +1401,9 @@ def _command(agent, tg, rest, region="norway"):
             what = target_from_reply(agent.cfg, replied_to()) or ""
         if not what:
             return tg.send_styled("Motivation letter", icon="✍️", intro=esc(HELP))
-        tg.send_styled("Motivation letter", icon="✍️", intro="Reading the ad and writing the letter, about a minute.")
+        from linda.channels.telegram.telegram import only
+        with only("private"):
+            tg.send_styled("Letter", icon="✍️", intro="Reading the ad and writing the letter, about two minutes.")
 
         def job():
             r = write_letter(agent, what)
@@ -1366,11 +1414,12 @@ def _command(agent, tg, rest, region="norway"):
         return _background(tg, "Motivation letter", job)
     if sub == "result":                                   # /result norway 3 interview
         m = RESULT_MSG.match(" ".join(words[1:]))
-        ref, result = (parse_ref(agent.cfg, m[1] or m[4]), result_of(m[2] or m[3])) if m else (None, None)
+        ref, result, day = result_parts(agent.cfg, m) if m else (None, None, None)
         if not (ref and result):
-            return tg.send_styled("Result", icon="🎓", intro="Write it like: /result norway 3 interview (or rejected, "
-                                                            "offer, task)")
-        return mark_result(agent, tg, ref, result)
+            return tg.send_styled("Result", icon="🎓", intro="Write it like: /result norway 3 interview 20.12 (or "
+                                                            "rejected, offer, task; the date of the email, today "
+                                                            "when left out)")
+        return mark_result(agent, tg, ref, result, day)
     if sub in ("applied", "apply", "done"):
         row = parse_ref(agent.cfg, " ".join(words[1:])) if len(words) > 1 else \
             last_letter(getattr(agent, "store", None), cfg=agent.cfg)

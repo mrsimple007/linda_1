@@ -339,7 +339,7 @@ for msg, ref, res in (("norway 3 interview", "norway 3", "interview"), ("117 rej
                       ("interview germany 5", "germany 5", "interview"), ("norway 2 - offer!", "norway 2", "offer"),
                       ("germany 4 suhbat", "germany 4", "interview"), ("rad etildi norway 3", "norway 3", "rejected")):
     m = RM.match(msg)
-    assert m and (m[1] or m[4]) == ref and phd.result_of(m[2] or m[3]) == res, msg
+    assert m and (m["ref1"] or m["ref2"]) == ref and phd.result_of(m["res1"] or m["res2"]) == res, msg
 assert not RM.match("I had an interview today") and not RM.match("rejected")
 st = phd.week_stats({}, D(2026, 12, 21), D(2026, 12, 27), sheets=[[
     row("Name"), row("A", "", "", "", "", "Applied - 22.12.2026"), row("B", "", "", "", "", "Applied - 01.12.2026", "",
@@ -347,4 +347,14 @@ st = phd.week_stats({}, D(2026, 12, 21), D(2026, 12, 27), sheets=[[
     row("C", "", "", "", "", "Applied", "", "Rejected")]])
 assert st["applied"] == ["A"] and st["interview"] == ["B"] and st["rejected"] == []
 assert st["total"] == {"applied": 3, "interview": 1, "rejected": 1, "offer": 0}
+# the day the email came
+for msg, day in (("norway 3 interview 20.12", D(2026, 12, 20)), ("117 rejected on 18 Dec", D(2026, 12, 18)),
+                 ("interview germany 5 yesterday", D(2026, 12, 21)), ("norway 2 rejected kecha", D(2026, 12, 21)),
+                 ("norway 2 rejected 05.01.2027", D(2027, 1, 5)), ("norway 3 interview", None),
+                 ("117 rejected - 30.12", D(2025, 12, 30))):
+    m = RM.match(msg)
+    assert m, msg
+    got = phd.parse_day(m["day"], today) if m["day"] else None
+    assert got == day, (msg, got)
+assert phd.result_parts({}, RM.match("norway 3 interview"))[:2] == (("Norway", 3), "interview")
 print("all phd tests passed")

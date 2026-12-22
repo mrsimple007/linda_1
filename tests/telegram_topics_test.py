@@ -159,4 +159,16 @@ assert I("practice_log") == "music" and I("something_new") == "notes"
 assert T.items_topic([("task_add", {}), ("save_note", {"file": "ideas"}), ("save_note", {"file": "ideas"})]) == "ideas"
 assert T.items_topic([("idea", {}), ("goal", {})]) == "ideas" and T.items_topic([]) is None
 
+# ---- only("private") / only("group")
+T._where.origin = None
+with T.topic(tg, "finance"):
+    with T.only("private"):
+        assert tg._dests() == [{"chat_id": OWNER}]
+    with T.only("group"):
+        assert tg._dests() == [{"chat_id": GROUP, "message_thread_id": 7}]
+    assert len(tg._dests()) == 2
+T._where.origin = (GROUP, 9)                                                     # written in the group: answered there
+with T.only("private"):
+    assert tg._dests() == [{"chat_id": GROUP, "message_thread_id": 9}]
+T._where.origin = None
 print("all telegram topic tests passed")
