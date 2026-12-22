@@ -19,6 +19,8 @@ import time
 from pathlib import Path
 
 LONG_CHARS, LONG_LINES = 700, 8
+LIST_ITEMS = 3                                   # a list of 3+ items ("Weekly plan: • a • b • c") is filed item by item
+_ITEM = re.compile(r"^\s*(?:[•●▪◦*\-–—]|\d{1,2}[.)])\s+\S")
 UNDO_TTL = 48 * 3600
 TOOLS = ("task_add", "task_done", "log_progress", "save_note", "journal_add", "save_reference", "remember",
          "add_birthday", "song_add", "practice_log", "client_add", "client_update")
@@ -63,7 +65,9 @@ def is_long(text: str) -> bool:
     if not t or t.startswith("/"):
         return False
     lines = [x for x in t.splitlines() if x.strip()]
-    return len(t) >= LONG_CHARS or (len(lines) >= LONG_LINES and len(t) >= 300)
+    items = sum(1 for x in lines if _ITEM.match(x))
+    return (len(t) >= LONG_CHARS or (len(lines) >= LONG_LINES and len(t) >= 300)
+            or (items >= LIST_ITEMS and len(t) >= 80))
 
 
 # ------------------------------------------------------------------ recording what each item changed

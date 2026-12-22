@@ -383,8 +383,16 @@ def _task_add(agent, a, text):
             datetime.date.fromisoformat(str(due))
         except ValueError:
             due = None
+    title = str(a["title"])
     _, project = _existing_project(agent, a.get("project"))      # unknown / "General" -> no project
-    add_task_once(agent, str(a["title"]), due, project, str(a.get("time") or ""))
+    if project and not _belongs(agent, a.get("project"), title):
+        print(f"[task_add] project {project!r} does not fit {title[:60]!r}: dropped")
+        project = ""
+    if not project:                                              # the title names exactly one project: use it
+        named = _projects_named(agent, title)
+        if len(named) == 1:
+            _, project = _existing_project(agent, named[0])
+    add_task_once(agent, title, due, project, str(a.get("time") or ""))
 
 
 # names from the sibling modules (imported last, so mutual use works)

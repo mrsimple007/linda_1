@@ -61,6 +61,23 @@ ag.finance_chat = FinanceChat(ag.finance)
 # ---- small parts
 assert digest.is_long("x" * 700) and digest.is_long("\n".join(["line one here"] * 8 + ["x" * 200]))
 assert not digest.is_long("call Aziz tomorrow") and not digest.is_long("/notes " + "x" * 900)
+WEEK = ("Weekly plan:\n\n• Open instagram profile for simple quizzer and push the videos of it.\n"
+        "• Learn 16 tickets for prava (Oson prava 4-21 tickets)\n• Make 2 reels for uzbek europe\n"
+        "• Improve Simple Quizzer - add new universities, badges and etc.\n• Vojdenie - 3 hours\n"
+        "• Prep phds for Norway and apply 3 of them")
+assert digest.is_long(WEEK) and digest.is_long("Today:\n1. call the bank about the card\n2. buy milk and bread\n"
+                                                "3. send the invoice to the new client")
+assert not digest.is_long("- 83000 taxi\n- 12000 coffee") and not digest.is_long("-83000 taxi\n-12000 coffee\n-5000 bus")
+
+# ---- a task keeps a project only when it fits
+from linda.tools.tasks import _task_add  # noqa: E402
+(tmp / "data" / "projects").mkdir(exist_ok=True)
+(tmp / "data" / "projects" / "simple-quizzer-bot.md").write_text("# SimpleQuizzer: quiz bot for universities\n")
+_task_add(ag, {"title": "Learn 16 tickets for prava", "project": "simple-quizzer-bot"}, "")
+_task_add(ag, {"title": "Open instagram profile for simple quizzer", "project": ""}, "")
+from linda.tools.tasks import _task_project  # noqa: E402
+assert _task_project(ag, "Learn 16 tickets") == "", "prava task must not go to SimpleQuizzer"
+assert _task_project(ag, "Open instagram profile") == "SimpleQuizzer"       # named in the title
 assert digest.undo_command("undo 3") == [3] and digest.undo_command("undo 2, 5") == [2, 5]
 assert digest.undo_command("undo all") == "all" and digest.undo_command("bekor qil hammasini") == "all"
 assert digest.undo_command("undo") is None and digest.undo_command("undo the last task please") is None
