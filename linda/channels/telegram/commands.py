@@ -180,7 +180,7 @@ def _goals_list(agent, tg):
     import re as _re
     from linda.skills import proactive
     goals = [f"• {esc(t)} <i>({esc(st)})</i>" for t, _, st in proactive._entries(agent, "goals")]
-    f = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser() / "notes" / "root_goals.md"
+    f = proactive.memory_file(agent, "goals")
     try:
         added = _re.findall(r"(?m)^- \[ \] (.+?)\s*$", f.read_text(encoding="utf-8").split("## Added by Linda", 1)[1])
     except (OSError, IndexError):

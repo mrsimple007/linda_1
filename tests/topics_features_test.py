@@ -141,4 +141,9 @@ assert digest.project_add(a, "Lingo Match", "Language exchange app") == "new pro
 assert (tmp / "projects" / "lingo-match.md").read_text() == "# Lingo Match: progress log\n\nLanguage exchange app\n"
 assert digest.project_add(a, "SimpleQuizzer") == "simple-quizzer-bot is already one of your projects"
 assert I("project_add") == "projects"
+# ---- the main file (data/ideas.md) wins over its search copy: a hand edit shows at once
+(tmp / "ideas.md").write_text("# Ideas\n\n### Edited by hand\n- **Status:** exploring\n- **Added:** 2026-12-20\n")
+assert [t for t, _, _ in proactive._entries(a, "ideas")] == ["Edited by hand"]
+(tmp / "ideas.md").unlink()
+assert "LingoMatch" in [t for t, _, _ in proactive._entries(a, "ideas")]           # no main file: the copy
 print("all topic feature tests passed")

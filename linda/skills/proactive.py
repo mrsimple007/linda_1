@@ -99,11 +99,19 @@ def reminders(agent, today=None, phd_rows=None):
 ACTIVE = re.compile(r"status:\**\s*(in_progress|ongoing|exploring|planned|not_started)", re.I)
 
 
+def memory_file(agent, which):
+    """data/<which>.md, the file Linda writes (notes/root_<which>.md is only its search copy, refreshed after
+    each write, so a hand edit to the main file would not show there)."""
+    d = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser()
+    main = d / f"{which}.md"
+    return main if main.exists() else d / "notes" / f"root_{which}.md"
+
+
 def _headings(agent, which):
     """Active entries of notes/root_goals.md or root_ideas.md: '### Title' (or '## 3. Piano') with an active
     Status line under it."""
     import pathlib
-    f = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser() / "notes" / f"root_{which}.md"
+    f = memory_file(agent, which)
     try:
         text = f.read_text(encoding="utf-8")
     except OSError:
@@ -446,7 +454,7 @@ def nudge_candidates(agent, today=None):
 
 def _entries(agent, which):
     """(title, Added date or None, status) of the active entries in notes/root_<which>.md."""
-    f = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser() / "notes" / f"root_{which}.md"
+    f = memory_file(agent, which)
     try:
         text = f.read_text(encoding="utf-8")
     except OSError:
