@@ -1,5 +1,5 @@
-"""Speech output. engine "elevenlabs" (online, needs ELEVENLABS_API_KEY) falls back to edge-tts,
-edge-tts (online, has ru/uz/en voices) falls back to macOS `say`.
+"""Speech output. ElevenLabs (online; switched by ELEVENLABS=on/off in .env, needs ELEVENLABS_API_KEY)
+falls back to edge-tts (free), edge-tts (online, has ru/uz/en voices) falls back to macOS `say`.
 Sentences are synthesized ahead of playback so speech flows without gaps."""
 import asyncio, concurrent.futures, hashlib, os, pathlib, queue, re, shutil, subprocess, tempfile, threading, time
 from linda.util import online
@@ -8,6 +8,7 @@ CACHE = pathlib.Path.home() / "Library" / "Caches" / "linda_tts"     # short phr
 CACHE_MAX_CHARS = 80
 ELEVEN_URL = "https://api.elevenlabs.io/v1/text-to-speech/{}?output_format=mp3_44100_128"
 _eleven_off_until = 0.0          # after a quota/key error ElevenLabs is skipped for a while (edge-tts speaks)
+_eleven_slots = threading.Semaphore(2)   # free plan: 2 requests at a time; a 3rd gets 429
 SENTENCE = re.compile(r"(?<=[.!?…])\s+(?=\S)")
 
 
@@ -44,9 +45,15 @@ def detect_lang(text, hint="en"):
         return "uz"
     return "en"
 
+def eleven_on():
+    """The .env switch: ELEVENLABS=on -> ElevenLabs voices, anything else -> free edge-tts."""
+    return (os.environ.get("ELEVENLABS", "off").strip().lower() in ("on", "1", "true", "yes")
+            and bool(os.environ.get("ELEVENLABS_API_KEY")))
+
+
 def eleven_voice(cfg, lang):
     """ElevenLabs voice id for this language, or None when ElevenLabs should not speak it."""
-    if cfg.get("engine") != "elevenlabs" or not os.environ.get("ELEVENLABS_API_KEY"):
+    if cfg.get("engine") not in ("edge", "elevenlabs") or not eleven_on():
         return None
     if time.time() < _eleven_off_until:
         return None
@@ -61,17 +68,26 @@ def eleven_synth(cfg, text, lang):
         return None
     import requests
     e = cfg.get("elevenlabs") or {}
-    model = e.get("model", "eleven_flash_v2_5")
+    model = (cfg.get("voices", {}).get(lang) or {}).get("eleven_model") or e.get("model", "eleven_flash_v2_5")
     body = {"text": text, "model_id": model,
             "voice_settings": {"stability": e.get("stability", 0.5), "similarity_boost": e.get("similarity", 0.75),
                                "speed": e.get("speed", 1.0)}}
     if "v2_5" in model:                       # only the v2.5 models accept a forced language
         body["language_code"] = lang
-    try:
-        r = requests.post(ELEVEN_URL.format(vid), json=body, timeout=e.get("timeout_s", 15),
-                          headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"], "accept": "audio/mpeg"})
-    except Exception as ex:
-        print("[tts] elevenlabs unreachable, edge-tts instead:", ex)
+    for attempt in (1, 2):
+        try:
+            with _eleven_slots:
+                r = requests.post(ELEVEN_URL.format(vid), json=body, timeout=e.get("timeout_s", 15),
+                                  headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"], "accept": "audio/mpeg"})
+        except Exception as ex:
+            print("[tts] elevenlabs unreachable, edge-tts instead:", ex)
+            return None
+        if r.status_code == 429 and "concurrent" in r.text and attempt == 1:
+            time.sleep(0.5)                   # someone else (another Linda process) holds a slot
+            continue
+        break
+    if r.status_code == 429 and "concurrent" in r.text:
+        print("[tts] elevenlabs busy, edge-tts for this sentence")
         return None
     if r.status_code == 200 and r.content:
         return r.content

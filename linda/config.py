@@ -35,9 +35,9 @@ DEFAULTS = {
     "tts": {"engine": "edge", "edge_rate": "+10%", "say_rate": 190,
             "elevenlabs": {"model": "eleven_flash_v2_5", "speed": 1.0, "stability": 0.5, "similarity": 0.75},
             "voices": {
-        "en": {"edge": "en-US-AriaNeural", "say": "Samantha"},
-        "ru": {"edge": "ru-RU-SvetlanaNeural", "say": "Milena"},
-        "uz": {"edge": "uz-UZ-MadinaNeural", "say": "Samantha"}}},
+        "en": {"eleven": "cgSgspJ2msm6clMCkdW9", "edge": "en-US-AriaNeural", "say": "Samantha"},
+        "ru": {"eleven": "cgSgspJ2msm6clMCkdW9", "edge": "ru-RU-SvetlanaNeural", "say": "Milena"},
+        "uz": {"eleven": "cgSgspJ2msm6clMCkdW9", "eleven_model": "eleven_v3", "edge": "uz-UZ-MadinaNeural", "say": "Samantha"}}},
     "audio": {"sample_rate": 16000, "vad_aggressiveness": 2, "silence_ms": 700, "conversation_window_s": 20,
               "wake_pattern": "(lin+d[aeoh]|lynd[ae]|linder|линд[аыуео])",
               "input_device": "", "music_device": ""},
