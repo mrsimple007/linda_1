@@ -37,27 +37,35 @@ def settings(cfg):
     p.setdefault("tab", "Sheet1")
     p.setdefault("insert_above", "GRADUATE PROGRAMMS")
     p.setdefault("min_fit", 3)
-    p.setdefault("find_tab", "Sheet2")                    # /norway find writes new positions here
-    p.setdefault("germany_tab", "Sheet3")                 # /germany find writes here
+    p.setdefault("find_tab", "Norway")                    # /norway find writes new positions here
+    p.setdefault("germany_tab", "Germany")                # /germany find writes here
     return p
 
 
 def tabs(cfg):
-    """Sheet number -> tab name: 1 = your main list, 2 = Norway finds, 3 = Germany finds."""
+    """Sheet number -> tab name: 1 = your main list (Sheet1), 2 = Norway finds, 3 = Germany finds."""
     p = settings(cfg)
     return {1: p["tab"], 2: p["find_tab"], 3: p["germany_tab"]}
 
 
-# A row is (tab, number). Sheet1 rows are written as before ("117"); other sheets as "s2-5", "s3-4".
-REF = re.compile(r"(?i)^\s*(?:s(?:heet)?\s?([123])\s*(?:row\s*|[-:#]\s*)?|row\s*|a)?(\d{1,4})\s*$")
+# A row is (tab, number). Sheet1 rows are written as before ("117"); the others as "norway 5", "germany 4"
+# ("s2-5" and "s3-4" work too).
+SHEET_WORD = r"s(?:heet)?\s?[123]|norway|norge|germany|deutschland"
+REF = re.compile(r"(?i)^\s*(?:(" + SHEET_WORD + r")\s*(?:row\s*|[-:#]\s*)?|row\s*|a)?(\d{1,4})\s*$")
+
+
+def _sheet_no(word):
+    w = (word or "").lower()
+    return 2 if w.startswith(("norw", "norg")) else 3 if w.startswith(("germ", "deut")) else int(w[-1]) if w else 1
 
 
 def parse_ref(cfg, text):
-    """'117', 'row 117', 'A117' -> (Sheet1, 117); 's2-5', 'sheet2 row 5' -> (Sheet2, 5); 's3-4' -> (Sheet3, 4)."""
+    """'117', 'row 117', 'A117' -> (Sheet1, 117); 'norway 5', 'Norway row 5', 's2-5' -> (Norway, 5);
+    'germany 4', 's3-4' -> (Germany, 4)."""
     m = REF.match(str(text or ""))
     if not m:
         return None
-    return tabs(cfg)[int(m[1] or 1)], int(m[2])
+    return tabs(cfg)[_sheet_no(m[1])], int(m[2])
 
 
 def _num(cfg, tab):
@@ -73,7 +81,7 @@ def ref_arg(cfg, ref):
     """What /letter and /applied take for this row."""
     tab, row = ref
     n = _num(cfg, tab)
-    return str(row) if n == 1 else f"s{n}-{row}"
+    return str(row) if n == 1 else f"{tab.lower()} {row}"
 
 
 def context(cfg, *sections):
@@ -288,7 +296,8 @@ def letter_row(cfg, what):
 # "I applied", "applied 113", "applied to row 113", "topshirdim", "подал": short messages only
 APPLIED = re.compile(r"^\s*(?:i\s+(?:have\s+|just\s+|already\s+)?)?(?:applied|submitted|topshirdim|подала?)"
                      r"(?:\s+(?:to|for|it|this|row|the\s+row|one))*\s*"
-                     r"((?:s(?:heet)?\s?[123]\s*(?:row\s*|[-:]\s*)?)?[aA]?\d{1,4})?\s*[.!]*\s*$", re.I)
+                     r"((?:(?:s(?:heet)?\s?[123]|norway|norge|germany|deutschland)\s*(?:row\s*|[-:]\s*)?)?[aA]?"
+                     r"\d{1,4})?\s*[.!]*\s*$", re.I)
 LAST_LETTER_DAYS = 14
 
 
@@ -954,15 +963,15 @@ def target_from_reply(cfg, text, rows=None):
     """The position a Linda message is about (a check-in, a deadline list, a /norway find result): 'row 233', a
     Jobbnorge / EURAXESS link, or a sheet title found in the text. -> what /norway letter takes, or None."""
     text = text or ""
-    m = {(f"s{a or b}-" if (a or b) and (a or b) != "1" else "") + n
-         for a, b, n in re.findall(r"\b(?:Sheet([123]) |s([123])-)?row (\d{1,4})\b", text, re.I)}
+    m = {(f"{w.strip().rstrip('-').lower()} " if w and _sheet_no(w.strip().rstrip("-")) != 1 else "") + n
+         for w, n in re.findall(r"\b(Sheet[123] |s[123]-|Norway |Germany )?row (\d{1,4})\b", text, re.I)}
     if len(m) == 1:
         return m.pop()
     links = re.findall(r"https?://\S*(?:jobbnorge\.no|euraxess\.ec\.europa\.eu|arbeidsplassen\.nav\.no)\S*", text)
     if len(set(links)) == 1:
         return links[0]
     try:
-        sheets = [("", rows)] if rows is not None else [("" if n == 1 else f"s{n}-", _rows_or_empty(cfg, t))
+        sheets = [("", rows)] if rows is not None else [("" if n == 1 else f"{t.lower()} ", _rows_or_empty(cfg, t))
                                                         for n, t in tabs(cfg).items()]
     except Exception as e:
         print("[phd] reply lookup:", repr(e)[:120])
@@ -1109,23 +1118,40 @@ def _docx(cfg, letter, inst, title, kind="PhD"):
 
 
 # ------------------------------------------------------------------ Telegram
-HELP = ("🔎 /norway find: new PhD positions and ML/AI jobs in Norway (Jobbnorge + NAV) → Sheet2\n"
-        "🔎 /germany find: new PhD positions and ML/AI jobs in Germany (Arbeitsagentur) → Sheet3\n"
+HELP = ("🔎 /norway find: new PhD positions and ML/AI jobs in Norway (Jobbnorge + NAV) → the Norway sheet\n"
+        "🔎 /germany find: new PhD positions and ML/AI jobs in Germany (Arbeitsagentur) → the Germany sheet\n"
         "📅 /deadlines: the nearest open deadlines in all sheets (/deadlines 10 for more)\n"
-        "✍️ /letter 117: a letter for a sheet row (s2-5 = Sheet2 row 5, s3-4 = Sheet3 row 4), a link, or a pasted ad. "
-        "Or reply /letter to any message about a position. PhD rows get a motivation letter, job rows a cover letter\n"
-        "✅ /applied 117: mark a row as applied (or just write \"applied\" after a letter)")
+        "✍️ /letter norway 2: a letter for row 2 of the Norway sheet (/letter germany 4, or /letter 117 for Sheet1), "
+        "a link, or a pasted ad. Or reply /letter to any message about a position\n"
+        "✅ /applied norway 2: mark a row as applied (or just write \"applied\" after a letter)")
+
+
+def _short(text, n=90):
+    text = re.sub(r"\s+", " ", text or "").strip()
+    return text if len(text) <= n else text[:n].rsplit(" ", 1)[0].rstrip(",;:-") + "…"
+
+
+def fit_note(info):
+    """'Job · Fit 3 - ML platform. Deadline in 1 days. ⚠️ no Go' -> 'Fit 3: ML platform' (risks stay in the sheet)."""
+    m = re.search(r"\bFit\s*(\d)\s*(?:-\s*([^.⚠]+))?", info or "")
+    if not m:
+        return ""
+    return f"Fit {m[1]}" + (f": {m[2].strip()}" if m[2] and m[2].strip() else "")
 
 
 def letter_caption(r, today=None):
-    """Caption under the .docx (plain text, Telegram links the URL): position, short info, deadline, where to apply."""
-    lines = [f"{r['title'][:200]}" + (f" | {r['uni']}" if r.get("uni") else "") + f" ({r['words']} words)"]
-    if r.get("info"):
-        lines.append(f"Info: {r['info'][:400]}")
+    """Caption under the .docx (plain text, Telegram links the URL): what, where, fit, deadline, where to apply."""
+    what = "Cover letter" if r.get("kind") == "Job" else "Motivation letter"
+    lines = [f"✍️ {what} · {r['words']} words", f"💼 {_short(r['title'])}"]
+    if r.get("uni"):
+        lines.append(f"🏢 {r['uni']}")
+    note = fit_note(r.get("info"))
+    if note:
+        lines.append(f"⭐ {note}")
     d = r.get("deadline")
-    lines.append(f"Deadline: {d.day} {d:%B %Y} ({when(d, today)})" if d else "Deadline: not found, check the ad")
+    lines.append(f"📅 Deadline: {d.day} {d:%b %Y} ({when(d, today)})" if d else "📅 Deadline: not stated, check the ad")
     if r.get("link"):
-        lines.append(f"Apply: {r['link']}")
+        lines.append(f"🔗 Apply: {r['link']}")
     return "\n".join(lines)[:1024]
 
 
@@ -1185,13 +1211,13 @@ def _command(agent, tg, rest, region="norway"):
 
         def job():
             r = find(agent, at, progress=lambda s: tg.send_styled(title, icon="🔎", intro=esc(s)), region=region)
-            lines = [f"{j.get('kind', 'PhD')} · Fit {j['fit']} | {esc(short_uni(j['employer']))} | {esc(j['title'][:90])} | "
-                     f"{_when_line(j['deadline'])} | "
-                     f'<a href="{esc(j["link"])}">link</a>' + (f"\n     ⚠️ {esc('; '.join(j['risks']))}" if j["risks"] else "")
-                     for j in r["kept"]]
+            lines = [f"⭐ {j['fit']} · {j.get('kind', 'PhD')} · {esc(short_uni(j['employer']))}\n"
+                     f"     {esc(_short(j['title'], 80))}\n"
+                     f"     📅 {_when_line(j['deadline'])} · <a href=\"{esc(j['link'])}\">link</a>"
+                     for j in r["kept"]]                  # the risks are in the sheet, not here
             if r["row"]:
-                head = (f"Saved {len(r['kept'])} to {r.get('tab') or 'the sheet'}, rows {r['row']} to "
-                        f"{r['row'] + len(r['kept']) - 1}, checked")
+                head = (f"Saved {len(r['kept'])} to the {r.get('tab') or ''} sheet, rows {r['row']} to "
+                        f"{r['row'] + len(r['kept']) - 1}")
             elif r["kept"]:
                 head = f"Not saved: {r['problem']}"
             else:
@@ -1224,18 +1250,8 @@ def _command(agent, tg, rest, region="norway"):
             r = write_letter(agent, what)
             row = letter_row(agent.cfg, what)
             remember_letter(getattr(agent, "store", None), row)
-            tg.send_file(str(r["path"]), caption=letter_caption(r))
-            send_letter(tg, r["letter"])
-            sections = []
-            if r["mismatch"]:
-                sections.append(("⚠️ The ad asks for", [f"• {esc(x)}" for x in r["mismatch"]]))
-            if r["check"]:
-                sections.append(("Check before sending", [f"• {esc(x)}" for x in r["check"]]))
-            tg.send_styled("Motivation letter", sections, icon="✍️",
-                           intro="Draft only: I never send or submit anything."
-                                 + (f"\nOnce you have applied, write <b>applied</b> and I mark {ref_label(agent.cfg, row)} "
-                                    "in the sheet."
-                                    if row else ""))
+            tg.send_file(str(r["path"]), caption=letter_caption(r))   # only the .docx: the checks go to the log
+            print("[phd] letter checks:", "; ".join(r["mismatch"] + r["check"])[:1500])
         return _background(tg, "Motivation letter", job)
     if sub in ("applied", "apply", "done"):
         row = parse_ref(agent.cfg, " ".join(words[1:])) if len(words) > 1 else \

@@ -186,13 +186,17 @@ tg = TG()
 phd.send_letter(tg, "Dear committee,\n\nI use <b>Python</b> & R.\n")
 assert tg.sent == [("Dear committee,\n\nI use &lt;b&gt;Python&lt;/b&gt; &amp; R.", "Dear committee,\n\nI use <b>Python</b> & R.")]
 
-cap = phd.letter_caption({"title": "PhD X", "uni": "NTNU", "words": 411, "info": "Fit 3 - battery ML",
-                         "deadline": D(2026, 12, 31), "link": "https://www.jobbnorge.no/en/available-jobs/job/311698"},
-                        today=today)
-assert cap == ("PhD X | NTNU (411 words)\nInfo: Fit 3 - battery ML\nDeadline: 31 December 2026 (in 9 days)\n"
-               "Apply: https://www.jobbnorge.no/en/available-jobs/job/311698"), cap
+cap = phd.letter_caption({"title": "Want to shape how a global platform with 4 million users builds with AI? Spond is "
+                                  "hiring Backend Engineer (apply without a CV or cover letter)", "uni": "Ansettr AS",
+                         "words": 371, "kind": "Job", "deadline": D(2026, 12, 23),
+                         "info": "Job · Fit 3 - ML platform experience, but no Go/backend focus. Deadline in 1 days. "
+                                 "⚠️ no Go language experience", "link": "https://arbeidsplassen.nav.no/x"}, today=today)
+assert cap == ("✍️ Cover letter · 371 words\n💼 Want to shape how a global platform with 4 million users builds with AI? "
+               "Spond is hiring…\n🏢 Ansettr AS\n⭐ Fit 3: ML platform experience, but no Go/backend focus\n"
+               "📅 Deadline: 23 Dec 2026 (tomorrow)\n🔗 Apply: https://arbeidsplassen.nav.no/x"), cap
 assert phd.letter_caption({"title": "PhD X", "words": 411, "link": ""}) == \
-    "PhD X (411 words)\nDeadline: not found, check the ad"
+    "✍️ Motivation letter · 411 words\n💼 PhD X\n📅 Deadline: not stated, check the ad"
+assert phd.fit_note("Fit 3 - energy forecasting") == "Fit 3: energy forecasting" and phd.fit_note("PhD · Fit 4") == "Fit 4"
 assert phd.ad_deadline("Salary...\nApplication deadline: 31.12.2026\n----") == D(2026, 12, 31)
 assert phd.ad_deadline("Søknadsfrist: 10.01.2027") == D(2027, 1, 10) and phd.ad_deadline("no date") is None
 
@@ -263,13 +267,13 @@ assert T({}, "rows: row 113 and row 117", sheet_rows) is None                   
 # ---- Sheet1 and Sheet2 rows: how they are written, read and shown
 R = lambda t: phd.parse_ref({}, t)
 assert R("117") == R("row 117") == R("A117") == ("Sheet1", 117)
-assert R("s2-5") == R("S2 5") == R("sheet2 row 5") == R("Sheet2 5") == R("s2:5") == ("Sheet2", 5)
+assert R("s2-5") == R("S2 5") == R("sheet2 row 5") == R("Sheet2 5") == R("s2:5") == ("Norway", 5)
 assert R("hello") is None and R("12345") is None
-assert phd.ref_label({}, ("Sheet1", 117)) == "row 117" and phd.ref_label({}, ("Sheet2", 5)) == "Sheet2 row 5"
-assert phd.ref_arg({}, ("Sheet2", 5)) == "s2-5" and phd.ref_arg({}, ("Sheet1", 7)) == "7"
+assert phd.ref_label({}, ("Sheet1", 117)) == "row 117" and phd.ref_label({}, ("Norway", 5)) == "Norway row 5"
+assert phd.ref_arg({}, ("Norway", 5)) == "norway 5" and phd.ref_arg({}, ("Sheet1", 7)) == "7"
 for msg, want in (("applied s2-5", "s2-5"), ("applied sheet2 row 5", "sheet2 row 5"), ("applied 113", "113")):
     assert phd.APPLIED.match(msg)[1] == want, msg
-assert T({}, "• Apply: X | NTNU (in 9 days) link Sheet2 row 4", sheet_rows) == "s2-4"
+assert T({}, "• Apply: X | NTNU (in 9 days) link Norway row 4", sheet_rows) == "norway 4"
 assert T({}, "see https://arbeidsplassen.nav.no/stillinger/stilling/0b1c2d3e-0000-4000-8000-123456789abc", sheet_rows) \
     .endswith("123456789abc")
 ids, _ = phd.known_ids([row("PhD Z", "SINTEF", "Norway", "", "https://arbeidsplassen.nav.no/stillinger/stilling/"
@@ -279,13 +283,13 @@ assert ("nav", "0b1c2d3e-0000-4000-8000-123456789abc") in ids
 # deadlines from both tabs, labelled
 got = phd.deadlines({}, n=3, today=today, rows=[row("Name"), row("A", "NTNU", "Norway", "24.12.2026", "l")],
                     rows2=[row("Name"), row("B", "SINTEF", "Norway", "23.12.2026", "l2")])
-assert [(x["title"], x["label"]) for x in got] == [("B", "Sheet2 row 2"), ("A", "row 2")], got
-assert "(Sheet2 row 2)" in phd.deadline_lines(got, today)[0]
+assert [(x["title"], x["label"]) for x in got] == [("B", "Norway row 2"), ("A", "row 2")], got
+assert "(Norway row 2)" in phd.deadline_lines(got, today)[0]
 
 # append to Sheet2: a header first when empty, only empty rows written, read back
 api = FakeAPI([[""] * 9 for _ in range(6)])
 s2 = sheet(api)
-s2.tab = "Sheet2"
+s2.tab = "Norway"
 at, problem = s2.append([["New 1", "SINTEF", "Norway", " 2nd February 2027", "l", "", "Fit 4"]],
                         header=["Name", "University", "Country", "Deadline", "Link", "Status", "Add. info"])
 assert at == 2 and not problem and api.data[0][0] == "Name" and api.data[1][:2] == ["New 1", "SINTEF"]
@@ -293,10 +297,10 @@ at, problem = s2.append([["New 2", "UiO", "Norway", "", "l2", "", "Fit 3"]])
 assert at == 3 and api.data[2][0] == "New 2" and api.data[1][0] == "New 1"
 
 # ---- three sheets, jobs and Germany
-assert R("s3-4") == R("sheet3 row 4") == ("Sheet3", 4) and phd.ref_arg({}, ("Sheet3", 4)) == "s3-4"
-assert phd.ref_label({}, ("Sheet3", 4)) == "Sheet3 row 4"
+assert R("s3-4") == R("sheet3 row 4") == ("Germany", 4) and phd.ref_arg({}, ("Germany", 4)) == "germany 4"
+assert phd.ref_label({}, ("Germany", 4)) == "Germany row 4"
 assert phd.APPLIED.match("applied s3-4")[1] == "s3-4"
-assert T({}, "• Apply: X | Bosch (no deadline) link Sheet3 row 4", sheet_rows) == "s3-4"
+assert T({}, "• Apply: X | Bosch (no deadline) link Germany row 4", sheet_rows) == "germany 4"
 K = phd.kind_of
 assert K("PhD Candidate in AI") == K("Doktorand Graph Machine Learning (w/m/d)") == K("Stipendiat i KI") == "PhD"
 assert K("Wissenschaftlicher Mitarbeiter Machine Learning") == "PhD" and K("Machine Learning Engineer (m/w/d)") == "Job"
@@ -310,7 +314,9 @@ assert not M.search("Sales Manager") and not M.search("Sykepleier")
 assert phd.ad_deadline("Bewerbungsfrist: 31.01.2027") == D(2027, 1, 31)
 got = phd.deadlines({}, n=5, today=today, rows=[row("Name")], rows2=[row("Name")],
                     rows3=[row("Name"), row("Doktorand ML", "TU", "Germany", "15.01.2027", "l", "", "PhD · Fit 4")])
-assert [(x["label"], x["fit"]) for x in got] == [("Sheet3 row 2", "4")], got
+assert [(x["label"], x["fit"]) for x in got] == [("Germany row 2", "4")], got
 assert phd.LETTER_KINDS["Job"][1] == "7b" and "350 to 450" in phd.JOB_LENGTH
 
+assert R("norway 2") == R("Norway row 2") == R("norge 2") == ("Norway", 2) and R("germany 4") == ("Germany", 4)
+assert phd.APPLIED.match("applied norway 2")[1] == "norway 2"
 print("all phd tests passed")
