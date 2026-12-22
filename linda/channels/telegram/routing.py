@@ -178,6 +178,8 @@ def route(agent, tg, text):
             done = fn(m)
         except Exception as e:
             print(f"[route] {name} failed: {e!r}"[:220])
+            from linda import health
+            health.record(agent, f"route {name}", e)
             continue
         if done:
             m.handled_by = name

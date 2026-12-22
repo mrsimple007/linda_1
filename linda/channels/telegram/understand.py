@@ -119,6 +119,8 @@ def _converse(agent, brain, text, items, asks, whole, hints):
         answer = " ".join(mute.lines).strip()
     except Exception as e:
         print("[understand brain]", repr(e)[:200])
+        from linda import health
+        health.record(agent, "chat AI", e)
         return "", False
     return answer, ok
 

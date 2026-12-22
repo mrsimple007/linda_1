@@ -28,7 +28,8 @@ SHORT = {"norwegian university of science and technology": "NTNU", "ntnu": "NTNU
          "university of bergen": "Uni Bergen", "norwegian university of life sciences": "Uni of Life Sciences",
          "university of agder": "University of Agder", "university of south-eastern norway": "USN",
          "oslomet": "OsloMet", "nord university": "Nord University", "university of inland norway": "INN"}
-_busy = threading.Lock()                                    # one long job (scan or letter) at a time
+_busy = threading.Lock()
+_AGENT = {}                                                 # the agent of the last /norway command (for health.record)                                    # one long job (scan or letter) at a time
 _UA = {"User-Agent": "Mozilla/5.0 (Linda personal assistant)"}
 
 
@@ -1318,6 +1319,8 @@ def _background(tg, title, job):
         except Exception as e:
             print("[phd]", repr(e)[:300])
             print(f"[phd] {title} failed (no message sent):", repr(e)[:300])
+            from linda import health
+            health.record(getattr(tg, "agent", None) or _AGENT.get("a"), title, e)
         finally:
             _busy.release()
     threading.Thread(target=work, daemon=True).start()
@@ -1328,6 +1331,7 @@ COMMANDS = {"letter": "letter", "applied": "applied", "deadlines": "deadlines", 
 
 def telegram_command(agent, tg, rest, cmd="norway"):
     """/norway, /germany, /letter, /applied, /deadlines (and /phd, the old name)."""
+    _AGENT["a"] = agent
     from linda.channels.telegram.telegram import topic
     if cmd in COMMANDS:
         rest = f"{COMMANDS[cmd]} {rest}".strip()

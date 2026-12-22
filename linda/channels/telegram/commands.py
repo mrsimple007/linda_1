@@ -332,6 +332,12 @@ def _command_in_topic(agent, tg, cmd, rest):
         return _goals_list(agent, tg)
     if cmd == "projects":
         return _projects_list(agent, tg)
+    if cmd == "status":
+        from linda import health
+        from linda.channels.telegram.telegram import only
+        title, sections = health.status_sections(agent)
+        with only("private"):
+            return tg.send_styled(title, sections, icon="🩺")
     if cmd in DIRECT:
         if not rest:
             return tg.send_styled(t["hint_title"], icon="💬", intro=t["usage"].format(ex=f"/{cmd} …"))

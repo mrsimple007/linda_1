@@ -93,6 +93,8 @@ def run_due(cfg, store, agent, now, tries):
             ok = _run(agent, name)
         except Exception as e:
             print(f"[scheduler] {j['id']}: {e!r}")
+            from linda import health
+            health.record(agent, f"job {j['id']}", e)
             ok = name not in (*RETRY, *PROACTIVE)   # Telegram jobs and backups are retried; the others never loop
         if not ok and name in (*RETRY, *PROACTIVE):
             tk = f"{j['id']}:{now.date()}"

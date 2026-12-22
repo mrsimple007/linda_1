@@ -16,6 +16,7 @@ COMMANDS = [("start", "Meet Linda"), ("today", "News, today's tasks and birthday
             ("news", "Latest headlines with links"), ("tasks", "Your open tasks"),
             ("birthdays", "All saved birthdays"), ("plans", "Add today's plans"), ("idea", "Save an idea"), ("ideas", "Your ideas and each project's open ideas"),
             ("goals", "Your active goals"), ("projects", "Your projects: tasks, ideas, last progress"),
+            ("status", "Is everything working: jobs, backup, AI models, errors"),
             ("goal", "Save a goal"), ("done", "Mark a task done"), ("notes", "Everything I remember"),
             ("reminders", "Deadlines coming up and overdue"), ("followups", "Clients waiting for action"),
             ("review", "Weekly review"), ("songs", "Your songs: learning, learned, want to learn"),
