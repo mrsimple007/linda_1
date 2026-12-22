@@ -136,7 +136,7 @@ def _phd_lines(agent, today, days, rows=None):
         return []
     return [f"• Apply: <b>{_esc(x['title'][:80])}</b> | {_esc(x['uni'])} <i>({phd.when(x['date'], today)}, "
             f"{x['date']:%d %b})</i> " + (f'<a href="{_esc(x["link"])}">link</a>' if x["link"] else "")
-            + f" <i>row {x['row']}</i>" for x in items]
+            + f" <i>{x.get('label') or 'row ' + str(x['row'])}</i>" for x in items]
 
 
 # ---------------------------------------------------------------- 2. client follow-ups
@@ -534,8 +534,8 @@ def send_nudge(agent, tg=None):
                                        else "📚" if c[1].startswith("part of") else "👀")
     import random
     title = random.choice(("Hey, remember this?", "Random check", "Just noticed", "Quick question", "Looking back"))
-    row = re.search(r"\brow (\d+)", c[2]) if c[0].startswith("phd:") else None
-    foot = (f"Reply /phd letter and I write the motivation letter (sheet row {row[1]})." if row else
+    row = re.search(r"\b((?:Sheet2 )?row \d+)", c[2]) if c[0].startswith("phd:") else None
+    foot = (f"Reply /phd letter and I write the motivation letter ({row[1]})." if row else
             "Reply here: done, later, or what you did.")
     tg.send_styled(title, [("", [_esc(nudge_text(agent, c))])], icon=icon, footer=foot)
     return True

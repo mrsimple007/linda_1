@@ -37,7 +37,32 @@ def settings(cfg):
     p.setdefault("tab", "Sheet1")
     p.setdefault("insert_above", "GRADUATE PROGRAMMS")
     p.setdefault("min_fit", 3)
+    p.setdefault("find_tab", "Sheet2")                    # /norway find writes new positions here
     return p
+
+
+# A row is (tab, number). Sheet1 rows are written as before ("117"); rows of the find tab as "s2-5".
+REF = re.compile(r"(?i)^\s*(?:(s(?:heet)?\s?2)\s*(?:row\s*|[-:#]\s*)?|row\s*|a)?(\d{1,4})\s*$")
+
+
+def parse_ref(cfg, text):
+    """'117', 'row 117', 'A117' -> (main tab, 117); 's2-5', 'sheet2 row 5', 'S2 5' -> (find tab, 5). Else None."""
+    m = REF.match(str(text or ""))
+    if not m:
+        return None
+    p = settings(cfg)
+    return (p["find_tab"] if m[1] else p["tab"]), int(m[2])
+
+
+def ref_label(cfg, ref):
+    tab, row = ref
+    return f"row {row}" if tab == settings(cfg)["tab"] else f"{tab} row {row}"
+
+
+def ref_arg(cfg, ref):
+    """What /norway letter and 'applied' take for this row."""
+    tab, row = ref
+    return str(row) if tab == settings(cfg)["tab"] else f"s2-{row}"
 
 
 def context(cfg, *sections):
@@ -105,12 +130,30 @@ APPLIED_YELLOW = {"red": 1, "green": 1, "blue": 0}       # the yellow of the she
 
 
 class Sheet:
-    def __init__(self, cfg):
+    def __init__(self, cfg, tab=None):
         p = settings(cfg)
         if not p.get("spreadsheet_id"):
             raise RuntimeError("phd.spreadsheet_id is not set in config.yaml")
-        self.sid, self.tab, self.anchor = p["spreadsheet_id"], p["tab"], p["insert_above"]
+        self.sid, self.tab, self.anchor = p["spreadsheet_id"], tab or p["tab"], p["insert_above"]
         self.api = _service(cfg)
+
+    def append(self, values, header=None):
+        """Writes the rows after the last filled row (a header first if the tab is empty), then reads them back.
+        Only empty rows are written. -> (first row written or None, problem)."""
+        n = len(self.rows())
+        if n == 0 and header:
+            self.api.values().update(spreadsheetId=self.sid, range=self._a1("A1:G1"), valueInputOption="RAW",
+                                     body={"values": [header]}).execute()
+            n = 1
+        at, end = n + 1, n + len(values)
+        if any(any(c.strip() for c in r) for r in self.rows(at, end)):
+            return None, f"rows {at} to {end} are not empty"
+        self.api.values().update(spreadsheetId=self.sid, range=self._a1(f"A{at}:G{end}"), valueInputOption="RAW",
+                                 body={"values": values}).execute()
+        back = self.rows(at, end)
+        if [r[:7] for r in back] != [(v + [""] * 7)[:7] for v in values]:
+            return None, "the new rows do not read back as written, please check the sheet"
+        return at, ""
 
     def _a1(self, rng):
         return "'" + self.tab.replace("'", "''") + "'!" + rng
@@ -206,14 +249,18 @@ def find_row(rows, what):
 
 
 def letter_row(cfg, what):
-    """The sheet row a '/norway letter …' argument is about, or None (pasted ad text, or not in the sheet)."""
+    """The (tab, row) a '/norway letter …' argument is about, or None (pasted ad text, or not in the sheet)."""
     w = what.strip()
-    m = re.fullmatch(r"(?:row\s*)?[aA]?(\d{1,4})", w)
-    if m:
-        return int(m[1])
+    ref = parse_ref(cfg, w)
+    if ref:
+        return ref
     if len(w) <= 400 and re.search(r"\d{5,7}", w):
         try:
-            return find_row(Sheet(cfg).rows(), w)
+            p = settings(cfg)
+            for tab in (p["tab"], p["find_tab"]):
+                row = find_row(Sheet(cfg, tab).rows(), w)
+                if row:
+                    return tab, row
         except Exception as e:
             print("[phd] row lookup:", repr(e)[:120])
     return None
@@ -221,39 +268,43 @@ def letter_row(cfg, what):
 
 # "I applied", "applied 113", "applied to row 113", "topshirdim", "подал": short messages only
 APPLIED = re.compile(r"^\s*(?:i\s+(?:have\s+|just\s+|already\s+)?)?(?:applied|submitted|topshirdim|подала?)"
-                     r"(?:\s+(?:to|for|it|this|row|the\s+row|one))*\s*[aA]?(\d{1,4})?\s*[.!]*\s*$", re.I)
+                     r"(?:\s+(?:to|for|it|this|row|the\s+row|one))*\s*"
+                     r"((?:s(?:heet)?\s?2\s*(?:row\s*|[-:]\s*)?)?[aA]?\d{1,4})?\s*[.!]*\s*$", re.I)
 LAST_LETTER_DAYS = 14
 
 
-def remember_letter(store, row):
-    if store is not None and row:
-        store.set("phd:last_letter", f"{row} {datetime.date.today()}")
+def remember_letter(store, ref):
+    if store is not None and ref:
+        store.set("phd:last_letter", f"{ref[0]}|{ref[1]} {datetime.date.today()}")
 
 
-def last_letter(store, today=None):
-    """Row of the last letter written (within LAST_LETTER_DAYS), or None."""
+def last_letter(store, today=None, cfg=None):
+    """(tab, row) of the last letter written (within LAST_LETTER_DAYS), or None."""
     v = (store.get("phd:last_letter") if store is not None else None) or ""
     try:
-        row, d = v.split()
-        if ((today or datetime.date.today()) - datetime.date.fromisoformat(d)).days <= LAST_LETTER_DAYS:
-            return int(row)
+        what, d = v.rsplit(" ", 1)
+        if ((today or datetime.date.today()) - datetime.date.fromisoformat(d)).days > LAST_LETTER_DAYS:
+            return None
+        tab, _, row = what.rpartition("|")                # older values were just the row of the main tab
+        return (tab or settings(cfg or {})["tab"]), int(row)
     except ValueError:
-        pass
-    return None
+        return None
 
 
-def mark(agent, tg, row):
+def mark(agent, tg, ref):
     from linda.channels.telegram.telegram import esc
-    if row is None:
-        return tg.send_styled("Applied", icon="🎓", intro="Which row? Write: applied 113")
+    if ref is None:
+        return tg.send_styled("Applied", icon="🎓", intro="Which row? Write: applied 113 (or applied s2-5 for Sheet2)")
+    label = ref_label(agent.cfg, ref)
     try:
-        status, title, old = Sheet(agent.cfg).mark_applied(row)
+        status, title, old = Sheet(agent.cfg, ref[0]).mark_applied(ref[1])
     except Exception as e:
         return tg.send_styled("Applied", icon="⚠️", intro=esc(str(e)))
     if status == "already":
-        return tg.send_styled("Applied", icon="🎓", intro=f"Row {row} ({esc(title[:90])}) is already marked: {esc(old)}.")
-    return tg.send_styled("Applied", icon="✅", intro=f"Row {row}: {esc(title[:120])}\nMarked <b>{esc(status)}</b>, "
-                          "row coloured yellow in the sheet. Good luck!")
+        return tg.send_styled("Applied", icon="🎓", intro=f"{label.capitalize()} ({esc(title[:90])}) is already marked: "
+                              f"{esc(old)}.")
+    return tg.send_styled("Applied", icon="✅", intro=f"{label.capitalize()}: {esc(title[:120])}\nMarked "
+                          f"<b>{esc(status)}</b>, row coloured yellow in the sheet. Good luck!")
 
 
 def telegram_text(agent, tg, text):
@@ -261,14 +312,17 @@ def telegram_text(agent, tg, text):
     m = APPLIED.match(text or "")
     if not m:
         return False
-    row = int(m[1]) if m[1] else last_letter(getattr(agent, "store", None))
+    row = parse_ref(agent.cfg, m[1]) if m[1] else last_letter(getattr(agent, "store", None), cfg=agent.cfg)
     if row is None:
         return False                                      # no letter to refer to: an ordinary message
-    print(f"[phd] applied -> row {row}")
+    print(f"[phd] applied -> {row}")
     from linda.channels.telegram.telegram import topic
     with topic(tg, "phd"):
         mark(agent, tg, row)
     return True
+
+
+NAV_LINK = r"arbeidsplassen\.nav\.no/stillinger/stilling/([0-9a-f-]{36})"
 
 
 def known_ids(rows):
@@ -278,6 +332,8 @@ def known_ids(rows):
         for c in r:
             for m in re.finditer(r"(jobbnorge\.no/\S*?/(\d{5,7}))|(euraxess\.ec\.europa\.eu/jobs/(\d+))", c):
                 ids.add(("jn", m[2]) if m[2] else ("eu", m[4]))
+            for m in re.finditer(NAV_LINK, c):
+                ids.add(("nav", m[1]))
         if r[0].strip():
             titles.add(_norm(r[0]))
     return ids, titles
@@ -310,6 +366,79 @@ def open_positions(today=None):
         out.append({"id": str(j["id"]), "title": title.strip(), "employer": (j.get("employer") or "").strip(),
                     "department": (j.get("department") or "").strip(), "deadline": dl,
                     "link": JOB_URL.format(j["id"])})
+    return sorted(out, key=lambda x: x["deadline"])
+
+
+# ------------------------------------------------------------------ NAV (arbeidsplassen.nav.no)
+# NAV's public job feed (https://navikt.github.io/pam-stilling-feed/): every job ad in Norway except Finn.no ones,
+# research institutes and companies too. Free, with a public token that rotates (fetched each time). The feed only
+# moves forward: the first scan starts NAV_DAYS back, later scans continue where the last one stopped.
+NAV = "https://pam-stilling-feed.nav.no"
+NAV_DAYS = 45
+NAV_TITLE = re.compile(r"\bph\.?\s?d\b|stipendiat|doktorgrad|doctoral", re.I)
+
+
+def _nav_headers():
+    tok = re.search(r"eyJ[\w.-]+", requests.get(NAV + "/api/publicToken", timeout=20).text)
+    if not tok:
+        raise RuntimeError("NAV did not give a token")
+    return {"Authorization": f"Bearer {tok[0]}", "Accept": "application/json"}
+
+
+def nav_ad(uuid, headers=None):
+    """One NAV ad -> {id, title, employer, deadline, link, apply, text, source}."""
+    import email.utils  # noqa: F401
+    e = requests.get(f"{NAV}/api/v1/feedentry/{uuid}", headers=headers or _nav_headers(), timeout=30).json()
+    a = e.get("ad_content") or {}
+    due = parse_deadline(a.get("applicationDue")) or (
+        datetime.date.fromisoformat(a["expires"][:10]) if a.get("expires") else None)
+    return {"id": "nav:" + uuid, "title": (a.get("title") or "").strip(),
+            "employer": ((a.get("employer") or {}).get("name") or "").strip(), "department": "", "deadline": due,
+            "link": f"https://arbeidsplassen.nav.no/stillinger/stilling/{uuid}",
+            "apply": a.get("applicationUrl") or a.get("sourceurl") or "",
+            "text": _clean(a.get("description") or ""), "source": (a.get("source") or "").lower()}
+
+
+def nav_positions(store=None, today=None, max_pages=400):
+    """Open PhD ads on NAV that are not Jobbnorge copies (those come from the Jobbnorge scan)."""
+    import email.utils
+    today = today or datetime.date.today()
+    h = _nav_headers()
+    nxt = store.get("phd:nav_next") if store is not None else None
+    if nxt:
+        r = requests.get(NAV + nxt, headers=h, timeout=60)
+    else:
+        since = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=NAV_DAYS)
+        r = requests.get(NAV + "/api/v1/feed", headers={**h, "If-Modified-Since": email.utils.format_datetime(since)},
+                         timeout=60)
+    hits, pages, page = {}, 0, None
+    while True:
+        d = r.json()
+        pages += 1
+        page = d.get("id") or page
+        for it in d.get("items") or []:
+            fe = it.get("_feed_entry") or {}
+            title = it.get("title") or ""
+            if fe.get("status") == "ACTIVE" and NAV_TITLE.search(title) and "postdo" not in title.lower():
+                hits[fe["uuid"]] = title
+            elif fe.get("uuid") in hits and fe.get("status") != "ACTIVE":
+                hits.pop(fe["uuid"])                      # stopped later in the feed
+        if not d.get("next_url") or pages >= max_pages:
+            break
+        r = requests.get(NAV + d["next_url"], headers=h, timeout=60)
+    if store is not None and page:
+        store.set("phd:nav_next", f"/api/v1/feed/{page}")   # the next scan starts from this page
+    out = []
+    for uuid in hits:
+        try:
+            j = nav_ad(uuid, h)
+        except Exception as e:
+            print("[phd] nav ad", uuid, repr(e)[:100])
+            continue
+        if "jobbnorge" in (j["apply"] + j["source"]).lower() or not j["deadline"] or j["deadline"] <= today:
+            continue
+        out.append(j)
+    print(f"[phd] NAV: {pages} pages, {len(hits)} PhD ads, {len(out)} open and not on Jobbnorge")
     return sorted(out, key=lambda x: x["deadline"])
 
 
@@ -421,17 +550,29 @@ def score(agent, job, text):
 # ------------------------------------------------------------------ Job A: find and save
 def find(agent, at=None, progress=print):
     cfg, today = agent.cfg, datetime.date.today()
+    p = settings(cfg)
     sheet = Sheet(cfg)
     rows = sheet.rows()
-    ids, titles = known_ids(rows)
+    target = sheet if at else Sheet(cfg, p["find_tab"])      # "find at A125": the main tab, as before
+    rows2 = target.rows() if not at else []
+    ids, titles = known_ids(rows + rows2)
     jobs = open_positions(today)
-    new = [j for j in jobs if ("jn", j["id"]) not in ids and _norm(j["title"]) not in titles]
-    progress(f"{len(jobs)} open PhD positions on Jobbnorge, {len(new)} not in your sheet yet. Reading the likely fits…")
+    try:
+        nav = nav_positions(getattr(agent, "store", None), today)
+    except Exception as e:
+        print("[phd] NAV scan failed:", repr(e)[:150])
+        nav = []
+    nav = [j for j in nav if _norm(j["title"]) not in {_norm(x["title"]) for x in jobs}]
+    jobs += nav
+    key = lambda j: ("nav", j["id"][4:]) if j["id"].startswith("nav:") else ("jn", j["id"])
+    new = [j for j in jobs if key(j) not in ids and _norm(j["title"]) not in titles]
+    progress(f"{len(jobs) - len(nav)} open PhD positions on Jobbnorge and {len(nav)} more on NAV, {len(new)} not in "
+             "your sheet yet. Reading the likely fits…")
     cand = screen_titles(agent, new)
     kept, unscored = [], []
     for j in cand:
         try:
-            text, ref = ad(j["id"])
+            text, ref = (j["text"], "") if j.get("text") else ad(j["id"])
         except Exception as e:
             print("[phd] ad", j["id"], repr(e)[:120])
             continue
@@ -463,10 +604,14 @@ def find(agent, at=None, progress=print):
         if j["risks"]:
             info += ". ⚠️ " + "; ".join(j["risks"])
         values.append([j["title"], short_uni(j["employer"]), "Norway", sheet_date(j["deadline"]), j["link"], "", info])
-    start = at or sheet.anchor_row(rows)
+    start = at
     try:
-        ok, problem = sheet.insert(start, values)
-        result.update(row=start if ok else None, problem=problem)
+        if at:
+            ok, problem = sheet.insert(start, values)
+            result.update(row=start if ok else None, problem=problem)
+        else:
+            start, problem = target.append(values, header=rows[0][:7] if rows else None)
+            result.update(row=start, problem=problem, tab=target.tab)
     except Exception as e:
         if "403" not in str(e) and "PERMISSION" not in str(e).upper():
             raise
@@ -479,10 +624,29 @@ def find(agent, at=None, progress=print):
 
 
 # ------------------------------------------------------------------ Job B: deadlines
-def deadlines(cfg, n=5, today=None, rows=None):
+def deadlines(cfg, n=5, today=None, rows=None, rows2=None):
+    """Open positions (no status, deadline not past) from the main tab and the find tab, soonest first."""
     today = today or datetime.date.today()
-    rows = rows if rows is not None else Sheet(cfg).rows()
+    p = settings(cfg)
+    if rows is None:
+        rows = Sheet(cfg).rows()
+        try:
+            rows2 = Sheet(cfg, p["find_tab"]).rows()
+        except Exception as e:                            # no Sheet2 yet: the main tab alone
+            print("[phd] find tab:", repr(e)[:100])
     out = []
+    for tab, rs in ((p["tab"], rows), (p["find_tab"], rows2 or [])):
+        _open_rows(rs, tab, today, out)
+    out.sort(key=lambda x: (x["date"], x["tab"] != p["tab"], x["row"]))
+    if len(out) > n:
+        last = out[n - 1]["date"]
+        out = [x for x in out if x["date"] <= last]       # a tie on the last date comes along
+    for x in out:
+        x["label"] = ref_label(cfg, (x["tab"], x["row"]))
+    return out
+
+
+def _open_rows(rows, tab, today, out):
     for i, r in enumerate(rows[1:], 2):
         if r[5].strip():                                  # applied, rejected, expired...: not a to-do
             continue
@@ -491,13 +655,8 @@ def deadlines(cfg, n=5, today=None, rows=None):
             continue
         fit = re.search(r"\bfit\s*(\d)", r[6], re.I)
         warn = r[6].split("⚠️", 1)[1].strip() if "⚠️" in r[6] else ""
-        out.append({"row": i, "date": d, "title": r[0].strip(), "uni": r[1].strip() or r[2].strip(),
+        out.append({"row": i, "tab": tab, "date": d, "title": r[0].strip(), "uni": r[1].strip() or r[2].strip(),
                     "fit": fit[1] if fit else "", "link": r[4].strip(), "warn": warn})
-    out.sort(key=lambda x: (x["date"], x["row"]))
-    if len(out) > n:
-        last = out[n - 1]["date"]
-        out = [x for x in out if x["date"] <= last]       # a tie on the last date comes along
-    return out
 
 
 def deadline_lines(items, today=None):
@@ -511,7 +670,7 @@ def deadline_lines(items, today=None):
             parts.append(f"Fit {x['fit']}")
         if x["link"]:
             parts.append(f'<a href="{esc(x["link"])}">link</a>')
-        line = f"{k}. " + " | ".join(parts) + f" <i>(row {x['row']})</i>"
+        line = f"{k}. " + " | ".join(parts) + f" <i>({x.get('label') or 'row ' + str(x['row'])})</i>"
         if x["warn"]:
             line += f"\n     ⚠️ {esc(x['warn'][:160])}"
         lines.append(line)
@@ -615,21 +774,22 @@ def target_from_reply(cfg, text, rows=None):
     """The position a Linda message is about (a check-in, a deadline list, a /norway find result): 'row 233', a
     Jobbnorge / EURAXESS link, or a sheet title found in the text. -> what /norway letter takes, or None."""
     text = text or ""
-    m = re.findall(r"\brow (\d{1,4})\b", text)
-    if len(set(m)) == 1:
-        return m[0]
-    links = re.findall(r"https?://\S*(?:jobbnorge\.no|euraxess\.ec\.europa\.eu)\S*", text)
+    m = {("s2-" if s2 else "") + n for s2, n in re.findall(r"\b(Sheet2 |s2-)?row (\d{1,4})\b", text, re.I)}
+    if len(m) == 1:
+        return m.pop()
+    links = re.findall(r"https?://\S*(?:jobbnorge\.no|euraxess\.ec\.europa\.eu|arbeidsplassen\.nav\.no)\S*", text)
     if len(set(links)) == 1:
         return links[0]
+    p = settings(cfg)
     try:
-        rows = rows if rows is not None else Sheet(cfg).rows()
+        tabs = [("", rows)] if rows is not None else [("", Sheet(cfg).rows()), ("s2-", Sheet(cfg, p["find_tab"]).rows())]
     except Exception as e:
         print("[phd] reply lookup:", repr(e)[:120])
         return None
     norm = lambda s: re.sub(r"\W+", " ", s.lower()).strip()
     t = norm(text)
-    hits = [i for i, r in enumerate(rows, 1) if len(r[0].strip()) > 15 and norm(r[0]) in t]
-    return str(hits[0]) if len(hits) == 1 else None
+    hits = [pre + str(i) for pre, rs in tabs for i, r in enumerate(rs, 1) if len(r[0].strip()) > 15 and norm(r[0]) in t]
+    return hits[0] if len(hits) == 1 else None
 
 
 def ad_deadline(text):
@@ -649,21 +809,31 @@ def resolve(cfg, what):
         text, ref = ad(jid)
         first = text.splitlines()[0] if text else f"Jobbnorge {jid}"
         return first, "", text, ref, JOB_URL.format(jid), ad_deadline(text), ""
-    m = re.fullmatch(r"(?:row\s*)?[aA]?(\d{1,4})", w)
+    m = re.search(NAV_LINK, w)
     if m:
-        r = Sheet(cfg).rows(int(m[1]), int(m[1]))[0]
+        j = nav_ad(m[1])
+        return j["title"], j["employer"], j["text"], "", j["link"], j["deadline"], ""
+    ref = parse_ref(cfg, w)
+    if ref:
+        label = ref_label(cfg, ref)
+        r = Sheet(cfg, ref[0]).rows(ref[1], ref[1])[0]
         if not r[0].strip():
-            raise RuntimeError(f"row {m[1]} of the sheet is empty")
-        jm = re.search(r"jobbnorge\.no/\S*?/(\d{5,7})", r[4])
+            raise RuntimeError(f"{label} of the sheet is empty")
+        jm, nm = re.search(r"jobbnorge\.no/\S*?/(\d{5,7})", r[4]), re.search(NAV_LINK, r[4])
+        if nm:
+            j = nav_ad(nm[1])
+            return (r[0].strip(), r[1].strip(), j["text"], "", r[4].strip(), parse_deadline(r[3]) or j["deadline"],
+                    r[6].strip())
         if not jm:
-            raise RuntimeError(f"row {m[1]} is not a Jobbnorge ad, so I cannot read it: paste the ad text after "
+            raise RuntimeError(f"{label} is not a Jobbnorge or NAV ad, so I cannot read it: paste the ad text after "
                                "/norway letter")
-        text, ref = ad(jm[1])
-        return (r[0].strip(), r[1].strip(), text, ref, r[4].strip(), parse_deadline(r[3]) or ad_deadline(text),
+        text, aref = ad(jm[1])
+        return (r[0].strip(), r[1].strip(), text, aref, r[4].strip(), parse_deadline(r[3]) or ad_deadline(text),
                 r[6].strip())
     if "euraxess" in w:
         raise RuntimeError("EURAXESS blocks automated reading. Paste the full ad text after /norway letter")
-    raise RuntimeError("Give a sheet row (/norway letter 117), a Jobbnorge link or id, or paste the ad text")
+    raise RuntimeError("Give a sheet row (/norway letter 117, or s2-5 for Sheet2), a Jobbnorge or NAV link, or paste "
+                       "the ad text")
 
 
 def write_letter(agent, what):
@@ -811,7 +981,8 @@ def _command(agent, tg, rest):
                      f'<a href="{esc(j["link"])}">link</a>' + (f"\n     ⚠️ {esc('; '.join(j['risks']))}" if j["risks"] else "")
                      for j in r["kept"]]
             if r["row"]:
-                head = f"Saved {len(r['kept'])} to rows {r['row']} to {r['row'] + len(r['kept']) - 1}, checked"
+                head = (f"Saved {len(r['kept'])} to {r.get('tab') or 'the sheet'}, rows {r['row']} to "
+                        f"{r['row'] + len(r['kept']) - 1}, checked")
             elif r["kept"]:
                 head = f"Not saved: {r['problem']}"
             else:
@@ -852,12 +1023,13 @@ def _command(agent, tg, rest):
                 sections.append(("Check before sending", [f"• {esc(x)}" for x in r["check"]]))
             tg.send_styled("Motivation letter", sections, icon="✍️",
                            intro="Draft only: I never send or submit anything."
-                                 + (f"\nOnce you have applied, write <b>applied</b> and I mark row {row} in the sheet."
+                                 + (f"\nOnce you have applied, write <b>applied</b> and I mark {ref_label(agent.cfg, row)} "
+                                    "in the sheet."
                                     if row else ""))
         return _background(tg, "Motivation letter", job)
     if sub in ("applied", "apply", "done"):
-        row = int(words[1].lstrip("aA")) if len(words) > 1 and words[1].lstrip("aA").isdigit() else \
-            last_letter(getattr(agent, "store", None))
+        row = parse_ref(agent.cfg, " ".join(words[1:])) if len(words) > 1 else \
+            last_letter(getattr(agent, "store", None), cfg=agent.cfg)
         return mark(agent, tg, row)
     n = 5
     if sub in ("deadlines", "deadline", "next") and len(words) > 1 and words[1].isdigit():

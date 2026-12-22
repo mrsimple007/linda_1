@@ -234,8 +234,13 @@ class Store(dict):
 
 st = Store()
 assert phd.last_letter(st) is None
-phd.remember_letter(st, 113)
-assert phd.last_letter(st) == 113 and phd.last_letter(st, today=datetime.date.today() + datetime.timedelta(days=15)) is None
+phd.remember_letter(st, ("Sheet1", 113))
+assert phd.last_letter(st) == ("Sheet1", 113)
+assert phd.last_letter(st, today=datetime.date.today() + datetime.timedelta(days=15)) is None
+phd.remember_letter(st, ("Sheet2", 5))
+assert phd.last_letter(st) == ("Sheet2", 5)
+st.set("phd:last_letter", f"113 {datetime.date.today()}")                       # the old format still reads
+assert phd.last_letter(st) == ("Sheet1", 113)
 
 
 class Agent:
@@ -254,5 +259,37 @@ assert T({}, "see https://www.jobbnorge.no/en/available-jobs/job/311698 now", sh
 assert T({}, "Hey, remember the Doctoral Candidate (PhD Student) — MSCA Employment Contract in Spain?", sheet_rows) == "3"
 assert T({}, "Your songs: Idea 10", sheet_rows) is None
 assert T({}, "rows: row 113 and row 117", sheet_rows) is None                    # two positions: ask, do not guess
+
+# ---- Sheet1 and Sheet2 rows: how they are written, read and shown
+R = lambda t: phd.parse_ref({}, t)
+assert R("117") == R("row 117") == R("A117") == ("Sheet1", 117)
+assert R("s2-5") == R("S2 5") == R("sheet2 row 5") == R("Sheet2 5") == R("s2:5") == ("Sheet2", 5)
+assert R("hello") is None and R("12345") is None
+assert phd.ref_label({}, ("Sheet1", 117)) == "row 117" and phd.ref_label({}, ("Sheet2", 5)) == "Sheet2 row 5"
+assert phd.ref_arg({}, ("Sheet2", 5)) == "s2-5" and phd.ref_arg({}, ("Sheet1", 7)) == "7"
+for msg, want in (("applied s2-5", "s2-5"), ("applied sheet2 row 5", "sheet2 row 5"), ("applied 113", "113")):
+    assert phd.APPLIED.match(msg)[1] == want, msg
+assert T({}, "• Apply: X | NTNU (in 9 days) link Sheet2 row 4", sheet_rows) == "s2-4"
+assert T({}, "see https://arbeidsplassen.nav.no/stillinger/stilling/0b1c2d3e-0000-4000-8000-123456789abc", sheet_rows) \
+    .endswith("123456789abc")
+ids, _ = phd.known_ids([row("PhD Z", "SINTEF", "Norway", "", "https://arbeidsplassen.nav.no/stillinger/stilling/"
+                                                             "0b1c2d3e-0000-4000-8000-123456789abc")])
+assert ("nav", "0b1c2d3e-0000-4000-8000-123456789abc") in ids
+
+# deadlines from both tabs, labelled
+got = phd.deadlines({}, n=3, today=today, rows=[row("Name"), row("A", "NTNU", "Norway", "24.12.2026", "l")],
+                    rows2=[row("Name"), row("B", "SINTEF", "Norway", "23.12.2026", "l2")])
+assert [(x["title"], x["label"]) for x in got] == [("B", "Sheet2 row 2"), ("A", "row 2")], got
+assert "(Sheet2 row 2)" in phd.deadline_lines(got, today)[0]
+
+# append to Sheet2: a header first when empty, only empty rows written, read back
+api = FakeAPI([[""] * 9 for _ in range(6)])
+s2 = sheet(api)
+s2.tab = "Sheet2"
+at, problem = s2.append([["New 1", "SINTEF", "Norway", " 2nd February 2027", "l", "", "Fit 4"]],
+                        header=["Name", "University", "Country", "Deadline", "Link", "Status", "Add. info"])
+assert at == 2 and not problem and api.data[0][0] == "Name" and api.data[1][:2] == ["New 1", "SINTEF"]
+at, problem = s2.append([["New 2", "UiO", "Norway", "", "l2", "", "Fit 3"]])
+assert at == 3 and api.data[2][0] == "New 2" and api.data[1][0] == "New 1"
 
 print("all phd tests passed")
