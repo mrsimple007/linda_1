@@ -570,7 +570,7 @@ class Telegram:
             t.start()
 
     # ---- incoming -------------------------------------------------------
-    def listen(self, on_text, on_file=None):
+    def listen(self, on_text, on_file=None, on_voice=None):
         """Long-poll in a daemon thread. Only messages from your own chat id get through: text (or a file's caption)
         to on_text(text); a document to on_file(name, file_id) first, if given (True = handled, caption ignored)."""
         state = os.path.join(os.path.dirname(self.topics_file), "telegram_offset.json") if self.topics_file else None
@@ -640,6 +640,14 @@ class Telegram:
                         r = m.get("reply_to_message") or {}
                         _where.reply = (r.get("text") or r.get("caption") or "") if (r.get("from") or {}).get(
                             "is_bot") else ""                     # replying to one of Linda's messages
+                        voice = m.get("voice") or m.get("audio") or {}
+                        if voice and on_voice:                  # a voice note: transcribed, then like typed text
+                            self.last_message_id = m.get("message_id")
+                            try:
+                                on_voice(voice.get("file_id"), voice.get("duration") or 0)
+                            except Exception as e:
+                                print("[telegram] voice handler failed:", repr(e)[:150])
+                            continue
                         doc = m.get("document") or {}
                         if doc and on_file:
                             try:

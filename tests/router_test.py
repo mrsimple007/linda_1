@@ -123,4 +123,23 @@ def broken(m):
 R.HANDLERS.insert(0, (1, "broken", broken))
 assert route("what projects do i have?") == "free_text"
 R.HANDLERS.pop(0)
+# ---- a voice note: transcribed, shown as one line, then routed like the same words typed
+sent = []
+tg = TG()
+tg.download = lambda fid: b"ogg"
+tg.send = lambda t: sent.append(t)
+R._typing = lambda tg_, status=None: __import__("contextlib").nullcontext()
+R.transcribe_voice = lambda agent, data: "norway 2 applied"
+routed = []
+real_on_text = R.on_telegram_text
+R.on_telegram_text = lambda agent, tg_, text: routed.append(text)
+R.on_telegram_voice(Agent(), tg, "fid", 12)
+assert sent == ["🎙 norway 2 applied"] and routed == ["norway 2 applied"], (sent, routed)
+R.transcribe_voice = lambda agent, data: ""
+sent.clear(); routed.clear()
+R.on_telegram_voice(Agent(), tg, "fid", 3)
+assert routed == [] and "couldn't hear" in sent[0]
+R.on_telegram_voice(Agent(), tg, "fid", 3600)
+assert "min long" in sent[-1]                                                    # too long: not transcribed
+R.on_telegram_text = real_on_text
 print("all router tests passed")

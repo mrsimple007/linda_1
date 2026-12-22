@@ -380,7 +380,42 @@ def start_telegram(agent, tg):
         print("[data ask] disabled:", repr(e)[:150])
 
     tg.set_commands(COMMANDS)
-    tg.listen(lambda text: on_telegram_text(agent, tg, text), on_file=lambda name, fid: on_telegram_file(agent, tg, name, fid))
+    tg.listen(lambda text: on_telegram_text(agent, tg, text), on_file=lambda name, fid: on_telegram_file(agent, tg, name, fid),
+              on_voice=lambda fid, secs: on_telegram_voice(agent, tg, fid, secs))
+
+
+VOICE_MAX_S = 600                       # longer notes: say so instead of tying up the Mac
+
+
+def on_telegram_voice(agent, tg, file_id, secs=0):
+    """A voice note: transcribed on this Mac (local Whisper, nothing leaves it), shown as one line, then handled
+    exactly like the same words typed."""
+    if secs and secs > VOICE_MAX_S:
+        return tg.send(f"🎙 That voice note is {secs // 60} min long; I take up to {VOICE_MAX_S // 60} min. "
+                       "Send it in parts, please.")
+    with _typing(tg):
+        text = transcribe_voice(agent, tg.download(file_id))
+    if not text:
+        return tg.send("🎙 I couldn't hear any words in that voice note.")
+    tg.send(f"🎙 {text}")
+    return on_telegram_text(agent, tg, text)
+
+
+def transcribe_voice(agent, data):
+    """OGG/Opus bytes -> text, with the local Whisper model (loaded once)."""
+    import subprocess
+    import numpy as np
+    pcm = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", "16000",
+                          "pipe:1"], input=data, capture_output=True, timeout=120).stdout
+    audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+    if len(audio) < 8000:                                   # under half a second
+        return ""
+    stt = getattr(agent, "_voice_stt", None)
+    if stt is None:
+        from linda.voice.stt import STT
+        stt = agent._voice_stt = STT({**agent.cfg.get("stt", {}), "language_mode": "fast"})
+    text, _ = stt.transcribe(audio, getattr(agent, "lang", None))
+    return text.strip()
 
 
 def on_telegram_file(agent, tg, name, file_id):
