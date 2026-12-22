@@ -448,8 +448,13 @@ def mark_result(agent, tg, ref, result, day=None):
         text, title = Sheet(agent.cfg, ref[0]).mark_result(ref[1], result, day)
     except Exception as e:
         return tg.send_styled("Result", icon="⚠️", intro=esc(str(e)))
+    if result == "interview":                              # the prep sheet follows by itself (a few minutes)
+        try:
+            send_prep(agent, tg, ref)
+        except Exception as e:
+            print("[phd] prep:", repr(e)[:150])
     icon = {"interview": "🎉", "offer": "🏆", "task": "📝", "rejected": "📭"}[result]
-    tail = {"interview": "Good luck, prepare well!", "offer": "Congratulations!", "task": "You can do it.",
+    tail = {"interview": "Good luck! Your prep sheet (.docx) follows in a few minutes.", "offer": "Congratulations!", "task": "You can do it.",
             "rejected": "On to the next one."}[result]
     return tg.send_styled("Result", icon=icon, intro=f"{label.capitalize()}: {esc(title[:120])}\nMarked <b>{esc(text)}"
                                                       f"</b> in the sheet. {tail}")
@@ -1163,6 +1168,60 @@ def resolve(cfg, what):
                        "the ad text")
 
 
+PREP_SYS = (
+    "You prepare Muslimbek for a job or PhD interview. His facts and writing rules:\n\n{ctx}\n\n"
+    "Use ONLY facts from section 2 for his answers; never invent a project, number or result. Write plain text with "
+    "these five parts, each with its heading on its own line:\n"
+    "1. Your 60-second pitch: who he is and why this position, in his voice (first person), about 120 words.\n"
+    "2. Likely questions and how to answer: 8 to 10 questions this committee or team is likely to ask, from the ad's "
+    "topic, methods and requirements, plus the usual motivation questions. Under each, 2 to 4 sentences of an answer "
+    "in his voice, built from a specific fact of section 2 (name the project and the number).\n"
+    "3. Topics to revise before the interview: 5 to 8 concrete technical topics from the ad, each with one line on why "
+    "it will come up.\n"
+    "4. Questions to ask them: 4 or 5 specific questions about this project, team, data or supervision.\n"
+    "5. Watch-outs: each requirement of the ad he may not meet, and one honest sentence on how to address it.\n"
+    "No markdown symbols (no #, no **), no dashes as punctuation. The answers are what he will SAY: never put notes "
+    "about missing information, unknown baselines or unconfirmed facts inside them.")
+
+
+def write_prep(agent, what):
+    """An interview prep sheet (.docx) for a sheet row, link or pasted ad. -> {"path", "title", "uni", "link"}."""
+    cfg = agent.cfg
+    title, employer, text, ref, link, deadline, info = resolve(cfg, what)
+    position = f"POSITION: {title}\nEMPLOYER: {employer or 'see the ad'}\nLINK: {link}"
+    raw, _ = _strong(agent, PREP_SYS.format(ctx=context(cfg, "2", "8")), f"{position}\n\nFULL AD:\n{text[:9000]}",
+                     temp=0.3)
+    prep = tidy(re.sub(r"[*#]+", "", raw or "")).strip()
+    if len(prep.split()) < 250:
+        raise RuntimeError("the AI did not return a full prep sheet (the free models may be busy)")
+    inst = short_uni(employer) if employer else "position"
+    d = pathlib.Path(cfg.get("data_dir", "data")).expanduser() / "phd" / "letters"
+    from docx import Document
+    from docx.shared import Pt
+    doc = Document()
+    doc.styles["Normal"].font.name, doc.styles["Normal"].font.size = "Calibri", Pt(11)
+    doc.add_heading(_short(title, 120), level=1)
+    for para in re.split(r"\n\s*\n", prep):
+        head = re.match(r"^\s*([1-5])\.\s+(.{3,80}?)(?::|\n|$)", para)
+        if head and len(para) < 90:
+            doc.add_heading(para.strip(), level=2)
+        else:
+            doc.add_paragraph(para.strip()).paragraph_format.space_after = Pt(6)
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / (re.sub(r"[^\w .-]+", "", f"Interview prep - {inst} - {title}")[:110].strip() + ".docx")
+    doc.save(f)
+    return {"path": f, "title": title, "uni": inst, "link": link}
+
+
+def send_prep(agent, tg, ref):
+    """Background job: write the prep sheet and send the .docx (private chat and PhD & Jobs)."""
+    def job():
+        r = write_prep(agent, ref_arg(agent.cfg, ref) if isinstance(ref, tuple) else ref)
+        tg.send_file(str(r["path"]), caption=f"🎯 Interview prep\n💼 {_short(r['title'])}\n🏢 {r['uni']}\n"
+                                             f"🔗 {r['link']}")
+    return _background(tg, "Interview prep", job)
+
+
 def example(cfg, kind):
     """A finished letter for another position (phd/examples/<kind>-letter-example.txt), shown to the model as the
     standard to match. '' when there is none."""
@@ -1266,7 +1325,8 @@ HELP = ("🔎 /norway find: new PhD positions and ML/AI jobs in Norway (Jobbnorg
         "a link, or a pasted ad. Or reply /letter to any message about a position\n"
         "✅ /applied norway 2: mark a row as applied (or just write \"applied\" after a letter)\n"
         "🎉 /result norway 2 interview 20.12: what came back (interview, rejected, offer, task) and the day the email "
-        "came (today when left out), or just \"norway 2 interview 20.12\"")
+        "came (today when left out), or just \"norway 2 interview 20.12\". An interview also brings a prep sheet\n"
+        "🎯 /prep norway 2: an interview prep sheet (pitch, likely questions with your answers, topics, your questions)")
 
 
 def _short(text, n=90):
@@ -1326,7 +1386,7 @@ def _background(tg, title, job):
     threading.Thread(target=work, daemon=True).start()
 
 
-COMMANDS = {"letter": "letter", "applied": "applied", "deadlines": "deadlines", "result": "result"}   # /letter 117 = /norway letter 117
+COMMANDS = {"letter": "letter", "applied": "applied", "deadlines": "deadlines", "result": "result", "prep": "prep"}   # /letter 117 = /norway letter 117
 
 
 def telegram_command(agent, tg, rest, cmd="norway"):
@@ -1337,7 +1397,7 @@ def telegram_command(agent, tg, rest, cmd="norway"):
         rest = f"{COMMANDS[cmd]} {rest}".strip()
     from linda.channels.telegram.telegram import only
     sub = (rest.split() or [""])[0].lower()
-    group = sub in ("find", "search", "scan", "letter", "applied", "apply", "done", "result")
+    group = sub in ("find", "search", "scan", "letter", "applied", "apply", "done", "result", "prep")
     with topic(tg, "phd"), (contextlib.nullcontext() if group else only("private")):   # lists and help: private
         return _command(agent, tg, rest, "germany" if cmd == "germany" else "norway")
 
@@ -1405,6 +1465,14 @@ def _command(agent, tg, rest, region="norway"):
             tg.send_file(str(r["path"]), caption=letter_caption(r))   # only the .docx: the checks go to the log
             print("[phd] letter checks:", "; ".join(r["mismatch"] + r["check"])[:1500])
         return _background(tg, "Motivation letter", job)
+    if sub == "prep":                                     # /prep norway 3: an interview prep sheet
+        what = rest[len(words[0]):].strip()
+        if not what:
+            from linda.channels.telegram.telegram import replied_to
+            what = target_from_reply(agent.cfg, replied_to()) or ""
+        if not what:
+            return tg.send_styled("Interview prep", icon="🎯", intro="Write it like: /prep norway 3")
+        return send_prep(agent, tg, what)
     if sub == "result":                                   # /result norway 3 interview
         m = RESULT_MSG.match(" ".join(words[1:]))
         ref, result, day = result_parts(agent.cfg, m) if m else (None, None, None)
