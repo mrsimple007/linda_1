@@ -528,8 +528,10 @@ def _strong(agent, system, user, temp=0.3, patience=240):
     """Letters need the best model: wait (up to `patience` s) for the first provider instead of falling back to a
     small one. -> (text, name of the model that wrote it)."""
     provs = [p for p in (getattr(agent, "providers", None) or []) if p.enabled]
+    import fnmatch
     want = settings(agent.cfg).get("letter_provider") or (provs[0].name if provs else "")
-    best = next((p for p in provs if p.name == want), None)
+    matching = [p for p in provs if fnmatch.fnmatch(p.name, want)]      # "gemini-*": the first ready one
+    best = next((p for p in matching if p.ready()), matching[0] if matching else None)
     end = time.time() + patience
     while best is not None and time.time() < end:
         if not best.ready():

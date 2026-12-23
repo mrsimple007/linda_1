@@ -431,7 +431,9 @@ class Brain:
                 ag.say(_undouble(m.content))
                 self._spoke = True
             msgs.append({"role": "assistant", "content": m.content or "", "tool_calls": [
-                {"id": c.id, "type": "function", "function": {"name": c.function.name, "arguments": c.function.arguments or "{}"}}
+                {"id": c.id, "type": "function", "function": {"name": c.function.name, "arguments": c.function.arguments or "{}"},
+                 # Gemini 3 signs each tool call and rejects the next step (400) when the signature is not sent back
+                 **({"extra_content": c.extra_content} if getattr(c, "extra_content", None) else {})}
                 for c in calls]})
             outs = []
             for c in calls:

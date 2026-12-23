@@ -91,6 +91,7 @@ class Provider:
     def __init__(self, name, base_url, key_env, model, timeout=8):
         self.name, self.model, self.cool_until = name, model, 0.0
         self.enabled = bool(os.getenv(key_env))
+        self.base_url = base_url
         self.client = OpenAI(base_url=base_url, api_key=os.getenv(key_env) or "none", timeout=timeout, max_retries=0)
 
     def ready(self):
@@ -116,6 +117,8 @@ class Provider:
         print(f"[{self.name}] resting {wait / 60:.0f} min" if wait >= 120 else f"[{self.name}] resting {wait:.0f}s")
 
     def chat(self, msgs, tool_defs, effort="low", temp=0.3, timeout=None, max_tokens=2500):
+        if "generativelanguage" not in str(getattr(self, "base_url", "")):   # Gemini's tool-call signatures:
+            msgs = [_plain_calls(m) for m in msgs]                            # other providers do not know them
         kw = dict(model=self.model, messages=msgs, max_tokens=max_tokens, temperature=temp)
         if tool_defs:
             kw.update(tools=tool_defs, tool_choice="auto")
@@ -123,6 +126,13 @@ class Provider:
             kw["extra_body"] = {"reasoning_effort": effort}     # check Groq's reasoning page; remove if it errors
         client = self.client.with_options(timeout=timeout) if timeout else self.client
         return client.chat.completions.create(**kw).choices[0].message
+
+
+def _plain_calls(m):
+    """An assistant message without Gemini's extra_content on its tool calls (for Groq, Mistral...)."""
+    if m.get("role") != "assistant" or not m.get("tool_calls"):
+        return m
+    return {**m, "tool_calls": [{k: v for k, v in c.items() if k != "extra_content"} for c in m["tool_calls"]]}
 
 
 def build_providers(cfg):

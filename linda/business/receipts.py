@@ -11,7 +11,7 @@ import re
 import time
 
 MODELS = ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
-KEYS = ("GEMINI_API_KEY", "GEMINI_API_KEY_2")
+KEYS = ("GEMINI_API_KEY",) + tuple(f"GEMINI_API_KEY_{i}" for i in range(2, 10))   # every key in .env
 PROMPT = ('Is this photo a shopping receipt or a payment slip? Return ONLY JSON {"is_receipt": true or false, '
           '"amount": the TOTAL paid as an integer, "currency": "UZS" or "USD" or "EUR", "shop": "the shop or payee", '
           '"what": "2 to 4 words of what was bought, in the language of the receipt", "date": "YYYY-MM-DD or null"}. '

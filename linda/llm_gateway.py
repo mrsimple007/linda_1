@@ -10,8 +10,8 @@ straight to a model that can take it instead of failing and resting."""
 import hashlib
 import time
 
-ROUTES = {"reader": ["gemini-2", "gemini-1", "groq", "groq-20b", "mistral", "groq-qwen"],
-          "scoring": ["gemini-2", "gemini-1", "groq", "groq-20b", "mistral", "groq-qwen"],
+ROUTES = {"reader": ["gemini-[0-9]*", "groq", "groq-20b", "mistral", "gemini-lite-*", "groq-qwen"],
+          "scoring": ["gemini-[0-9]*", "groq", "groq-20b", "mistral", "gemini-lite-*", "groq-qwen"],
           "general": []}                                   # [] = the configured order (config.yaml providers)
 SMALL = {"groq": 6000}                                     # name prefix -> max prompt tokens per call
 CACHE_S, CACHE_MAX = 900, 200
@@ -28,7 +28,10 @@ def _order(agent, task):
     want = routes.get(task) or []
     if not want:
         return provs
-    named = [p for n in want for p in provs if p.name == n]
+    import fnmatch                                         # "gemini-[0-9]*" = every main Gemini key
+    named = []
+    for n in want:
+        named += [p for p in provs if fnmatch.fnmatch(p.name, n) and p not in named]
     return named + [p for p in provs if p not in named]
 
 
