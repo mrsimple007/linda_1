@@ -86,10 +86,10 @@ def _log_progress(agent, a, text):
     p.parent.mkdir(parents=True, exist_ok=True)
     if not p.exists():
         p.write_text(f"# {project}: progress log\n\n", encoding="utf-8")
-    if entry.lower() in p.read_text(encoding="utf-8", errors="ignore").lower():
-        return agent.say("That is already in the log.")
     from linda.tools.handlers import _resolve_day
     day = _resolve_day(a.get("date")) or str(datetime.date.today())
+    if f"- {day} · {entry}".lower() in p.read_text(encoding="utf-8", errors="ignore").lower():
+        return agent.say("That is already in the log.")              # same work on the SAME day only
     with p.open("a", encoding="utf-8") as f:
         f.write(f"- {day} · {entry}\n")
     if agent.docs:

@@ -147,6 +147,12 @@ def run_loop(cfg, store, agent):
         except Exception as e:
             print("[scheduler] check-in:", repr(e)[:150])
         try:
+            from linda.channels.telegram import understand          # messages the busy AI could not read yet
+            if getattr(agent, "tg", None) is not None:
+                understand.retry(agent, agent.tg)
+        except Exception as e:
+            print("[scheduler] understand retry:", repr(e)[:150])
+        try:
             from linda.skills import inbox                         # application replies in your mailbox, hourly
             if getattr(agent, "tg", None) is not None and inbox.due(store):
                 inbox.check(agent, agent.tg)

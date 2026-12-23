@@ -48,6 +48,13 @@ def handle(agent, tg, text, where="", here=None, hints=""):
     if not direct(text, here):
         plan = digest.plan(agent, text, lambda s, u: llm_text(agent, s, u, temp=0, task="reader"),
                            "\n".join(x for x in (where, hints) if x))
+    if plan is None and not direct(text, here) and not hints.startswith("RETRY"):
+        # every model was busy: do not half-do it through the agent loop; keep it and try again in a few minutes
+        queue(agent, text, where, here, hints)
+        from linda.channels.telegram.telegram import Html
+        tg.send_styled("Linda", icon="⏳", intro=Html("The free AI models are busy right now. I'll do this in a few "
+                                                      "minutes and answer here."))
+        return True
     items = (plan or {}).get("items") or []
     asks = ((plan or {}).get("questions") or []) + ((plan or {}).get("act") or [])
     print(f"[understand] {'direct' if plan is None else f'{len(items)} items, {len(asks)} questions/requests'}: "
@@ -82,6 +89,54 @@ def handle(agent, tg, text, where="", here=None, hints=""):
     return _card(agent, tg, brain, text, items, held, before, saved_log, answer)
 
 
+RETRY_EVERY_S, RETRY_FOR_S = 180, 3600
+
+
+def queue(agent, text, where, here, hints):
+    """Keeps a message the AI could not read now (with where it was written), for retry()."""
+    import json
+    from linda.channels.telegram.telegram import _where
+    q = json.loads(agent.store.get("understand:queue") or "[]")
+    o = getattr(_where, "origin", None)
+    q.append({"text": text, "where": where, "here": here, "hints": hints, "origin": list(o) if o else None,
+              "at": time.time(), "tries": 0})
+    agent.store.set("understand:queue", json.dumps(q[-20:]))
+    print(f"[understand] queued for a retry: {text[:60]!r}")
+
+
+def retry(agent, tg, now=None):
+    """Scheduler: the queued messages, once the AI answers again (every RETRY_EVERY_S, for RETRY_FOR_S)."""
+    import json
+    from linda.channels.telegram.telegram import _where, restore
+    now = now or time.time()
+    q = json.loads(agent.store.get("understand:queue") or "[]")
+    if not q or now - float(agent.store.get("understand:last_retry") or 0) < RETRY_EVERY_S:
+        return 0
+    agent.store.set("understand:last_retry", str(now))
+    keep, done = [], 0
+    for item in q:
+        snap = (tuple(item["origin"]) if item.get("origin") else None, [], None, set(), None)
+        with restore(snap):
+            from linda.channels.telegram.common import llm_text
+            from linda.skills import digest
+            plan = digest.plan(agent, item["text"], lambda s, u: llm_text(agent, s, u, temp=0, task="reader"),
+                               item.get("where", ""))
+            if plan is None:                              # still busy
+                if now - item["at"] < RETRY_FOR_S:
+                    keep.append(item)
+                else:
+                    from linda.channels.telegram.telegram import Html
+                    tg.send_styled("Linda", icon="⚠️", intro=Html("I couldn't read this message for an hour (the "
+                                   "free AI models were busy). Please send it again:\n<i>"
+                                   + esc(item["text"][:300]) + "</i>"))
+                continue
+            handle(agent, tg, item["text"], item.get("where", ""), item.get("here"), "RETRY " + item.get("hints", ""))
+            done += 1
+    agent.store.set("understand:queue", json.dumps(keep))
+    _ = _where
+    return done
+
+
 def _week_due(plan, text, hints):
     """A weekly plan: its undated tasks are due this Sunday. Today's plans (after 'what are your plans?'): today."""
     from linda.skills import digest
@@ -99,6 +154,7 @@ def _week_due(plan, text, hints):
 
 def _converse(agent, brain, text, items, asks, whole, hints):
     """The agent loop for what the reader did not file. -> (answer text, ok)."""
+    hints = hints.replace("RETRY", "").strip()
     from linda.channels.telegram.chat import TG_RULES
     from linda.channels.telegram.news import muted
     from linda.memory import reference

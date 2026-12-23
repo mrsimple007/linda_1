@@ -116,7 +116,8 @@ TABLE = [
      "of the ongoing project it belongs to by meaning (a product named in the message, like SimpleQuizzer, IS that "
      "project); new_project=true only for clearly new work. ONE call per project: work on two projects = two calls, "
      "each with its own project and sentence, never one combined line in General. One sentence in English. "
-     "date = the real YYYY-MM-DD when the work was done on an earlier day ('yesterday'); 'yesterday and today' = today.",
+     "date = the real YYYY-MM-DD when the work was done on an earlier day ('yesterday'). Work on DIFFERENT days = one "
+     "call per day, each with its own date ('Monday ... yesterday ... today' = three calls).",
      {"project": (S, "exact name of an ongoing project, or the new project's name"),
       "text": (S, "what was done and what is now possible"),
       "date": (S, "YYYY-MM-DD if the work was done on an earlier day"),

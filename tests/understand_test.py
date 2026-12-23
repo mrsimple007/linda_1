@@ -128,12 +128,22 @@ assert "Buy milk" in [r[1] for r in ag.store.open_tasks()]
 out = digest.undo(ag, [2])
 assert "Buy milk" not in [r[1] for r in ag.store.open_tasks()] and "Call the bank" in [r[1] for r in ag.store.open_tasks()], out
 
-# ---- 7. the reader is down (no JSON): the whole message goes to the loop, nothing is lost
+# ---- 7. every model busy (no JSON): nothing half-done; the message waits and is retried, the answer comes later
+import json, time  # noqa: E401,E402
 common.llm_text = lambda agent, system, user, temp=0.2, **kw: ""
 tg = FakeTG()
+n = len(ag.brain.calls)
 assert understand.handle(ag, tg, "call Aziz tomorrow")
-assert ag.brain.calls[-1][0] == "call Aziz tomorrow" and tg.out[-1]["intro"] == "Here is the answer."
+assert len(ag.brain.calls) == n and "busy right now" in str(tg.out[-1]["intro"])          # not sent to the loop
+assert json.loads(ag.store.get("understand:queue"))[0]["text"] == "call Aziz tomorrow"
+assert understand.retry(ag, tg, now=time.time() + 200) == 0                              # still busy: kept
+common.llm_text = fake_llm
+PLAN.update(items=[{"tool": "task_add", "args": {"title": "Call Aziz"}, "label": "Call Aziz"}], questions=[], act=[])
+assert understand.retry(ag, tg, now=time.time() + 500) == 1                              # the AI is back: done
+assert "Call Aziz" in [r[1] for r in ag.store.open_tasks()] and json.loads(ag.store.get("understand:queue")) == []
+common.llm_text = lambda agent, system, user, temp=0.2, **kw: ""
 
+common.llm_text = fake_llm
 # ---- 8. the weekly plan rule still applies (undated tasks: this Sunday)
 common.llm_text = fake_llm
 PLAN.update(items=[{"tool": "task_add", "args": {"title": "Vojdenie 3 hours"}, "label": "Vojdenie"}],
@@ -151,4 +161,11 @@ prompt, ro = ag.brain.calls[-1]
 assert "Not saved yet: Tickets 4-8. The tool said: error: not logged yet" in prompt and ro is False   # it may write
 card = tg.out[-1]
 assert "↪️ Tickets 4-8" in card["sections"][0][1][0] and "Compare the user's update" not in str(card)
+# ---- progress: the same words on another day are new work; on the same day, a duplicate
+args = {"text": "40 minutes of driving practice", "project": "Driving", "no_matching_task": True, "new_project": True}
+r1 = ag.brain._call("log_progress", {**args, "date": "2026-12-22"}, "x")
+r2 = ag.brain._call("log_progress", {**args, "date": "2026-12-23"}, "x")
+r3 = ag.brain._call("log_progress", {**args, "date": "2026-12-23"}, "x")
+log = next((tmp / "data" / "projects").glob("driving*.md")).read_text()
+assert log.count("40 minutes of driving practice") == 2 and "already in the log" in r3, (r1, r2, r3)
 print("all understand tests passed")

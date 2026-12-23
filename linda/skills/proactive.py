@@ -279,7 +279,7 @@ def weekly_review(agent, today=None):
         lines = []
         for proj, items in prog.items():
             lines.append(f"<b>{_esc(proj)}</b> ({len(items)})")
-            lines += [f"• {_esc(re.sub(r'~~|\s*-\s*\d{4}$', '', x)[:140])}" for x in items[:3]]
+            lines += [f"• {_esc(re.sub(r'~~|\s*-\s*\d{4}$', '', x)[:140])}" for x in items[:6]]   # a week of daily work
         sections.append(("🛠 Progress", lines))
     try:
         from linda.skills import phd
