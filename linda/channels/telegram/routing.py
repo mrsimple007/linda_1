@@ -428,6 +428,9 @@ def start_telegram(agent, tg):
 
 def on_telegram_button(agent, tg, data, chat_id, message_id):
     """A button you pressed (only yours reach here). -> the short notice Telegram shows."""
+    if data.startswith("rc:"):                              # a receipt: save / cancel
+        from linda.business import receipts
+        return receipts.button(agent, tg, data, chat_id, message_id)
     if data.startswith("nz:"):                              # a check-in: done / later / letter / applied
         from linda.skills import proactive
         return proactive.nudge_button(agent, tg, data, chat_id, message_id)
@@ -491,6 +494,14 @@ def on_telegram_file(agent, tg, name, file_id, caption=""):
     if not (private or written_in(tg) == "phd" or DOC_WORDS.search(caption or "")):
         return False                                        # a file in another topic: as before
     data = tg.download(file_id)
+    if name.startswith("photo-") and documents.kind_of(name, caption) == "other":   # a receipt? (not a passport...)
+        from linda.business import receipts
+        with _typing(tg):
+            r = receipts.read(data, caption)
+        if r and r.get("is_receipt"):
+            print(f"[receipt] {r.get('amount')} {r.get('currency')} {r.get('shop')!r}")
+            receipts.offer(agent, tg, r)
+            return True
     with _typing(tg):
         kind, sure = documents.classify(agent, name, caption, data)
     print(f"[documents] {name} ({caption[:40]!r}) -> {kind}{'' if sure else ' (not sure)'}")
