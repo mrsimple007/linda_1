@@ -67,6 +67,13 @@ def handle(agent, tg, text, where="", here=None, hints=""):
                 fc.pending = (held, fc.clock() + 600)        # one "yes" writes them all
         agent._digest = {"ts": time.time(), "items": items}
     saved_log = list(brain.tool_log)
+    # a tool that answered "error: ... call task_done / call me again with ..." wants a second look: that is the
+    # agent loop's job (it reads the instruction and calls the right tool), so those items go there too
+    retry = [it for it in items if not it.get("ok") and str(it.get("result", "")).startswith("error")]
+    if retry:
+        asks = asks + [f"Not saved yet: {it['label']}. The tool said: {str(it['result'])[:400]}" for it in retry]
+        for it in retry:
+            it["handed_on"] = True
     answer, ok = "", True
     if plan is None or asks or not items:                 # something to answer or do, or nothing to file: the brain
         answer, ok = _converse(agent, brain, text, items, asks, plan is None, hints)
@@ -102,7 +109,7 @@ def _converse(agent, brain, text, items, asks, whole, hints):
         todo = "\n".join(f"- {a}" for a in asks) or "(nothing: just reply in one short friendly line)"
         prompt = (f"ALREADY SAVED from this message (never save these again):\n{saved}\n\nANSWER OR DO ONLY THIS:\n"
                   f"{todo}\n\nTHE MESSAGE:\n{text[:6000]}")
-        read_only = not _acts(asks, text)                 # questions only: the loop may read, never write
+        read_only = not (_acts(asks, text) or any(a.startswith("Not saved yet:") for a in asks))   # questions: read only
     try:
         with muted(agent, text) as mute:
             if getattr(agent, "pending_actions", None) and agent.handle_confirmation(text):
@@ -150,8 +157,11 @@ def _card(agent, tg, brain, text, items, held, before, saved_log, answer):
             if it["tool"] in ("finance_entry", "project_ideas", "project_add"):
                 tail = f" <i>({esc(str(it['result']))})</i>"
             lines.append(f"{i}. {icon} {esc(it['label'])}{tail}")
+        elif it.get("handed_on"):                         # passed to the agent loop: its result shows below
+            lines.append(f"{i}. ↪️ {esc(it['label'])}")
         else:
-            lines.append(f"{i}. ⚠️ {esc(it['label'])}: not saved ({esc(str(it.get('result', ''))[:120])})")
+            reason = re.split(r"(?<=[.!?])\s", str(it.get("result", "")).replace("error:", "").strip())[0][:100]
+            lines.append(f"{i}. ⚠️ {esc(it['label'])}: not saved ({esc(reason)})")
     # what the agent loop changed on top (closed or added tasks, notes, practice...), read back, not as claimed
     after = [r[1] for r in agent.store.open_tasks()]
     filed = {tools._norm(it["args"].get("title") or "") for it in items if it.get("ok")}
@@ -181,7 +191,8 @@ def _card(agent, tg, brain, text, items, held, before, saved_log, answer):
             return True
         sections = []
         if lines:
-            sections.append((f"Saved {sum(1 for it in items if it.get('ok'))} of {len(items)}", lines))
+            n_ok = sum(1 for it in items if it.get("ok"))
+            sections.append((f"Saved {n_ok} of {len(items)}" if n_ok or not extra else "Read your message", lines))
         if extra:
             sections.append(("", [x for i, c in enumerate(extra) for x in (([""] if i else []) + [c])]))
         footer = ""

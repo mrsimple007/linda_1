@@ -141,4 +141,14 @@ PLAN.update(items=[{"tool": "task_add", "args": {"title": "Vojdenie 3 hours"}, "
 assert understand.handle(ag, FakeTG(), "Weekly plan:\nVojdenie 3 hours")
 due = [r[2] for r in ag.store.open_tasks() if r[1] == "Vojdenie 3 hours"][0]
 assert due == str(digest.week_end()), due
+# ---- a tool that asks for a second look ("error: ... call task_done ..."): the agent loop handles that item
+PLAN.update(items=[{"tool": "log_progress", "args": {"text": "Studied tickets 4-8", "project": "General"},
+                    "label": "Tickets 4-8"}], questions=[], act=[], week_plan=False)
+ag.brain.calls.clear()
+tg = FakeTG()
+assert understand.handle(ag, tg, "On monday I studied tickets 4,5,6,7,8 for the driving licence")
+prompt, ro = ag.brain.calls[-1]
+assert "Not saved yet: Tickets 4-8. The tool said: error: not logged yet" in prompt and ro is False   # it may write
+card = tg.out[-1]
+assert "↪️ Tickets 4-8" in card["sections"][0][1][0] and "Compare the user's update" not in str(card)
 print("all understand tests passed")
