@@ -576,13 +576,14 @@ class Telegram:
 
     # ---- incoming -------------------------------------------------------
     # ---- buttons -----------------------------------------------------------
-    def send_buttons(self, html_text, buttons, chat_id=None):
-        """A message with inline buttons, in the private chat. buttons: [[(label, data), ...], ...] (data <= 64
-        bytes). -> message id or None."""
+    def send_buttons(self, html_text, buttons, chat_id=None, here=False):
+        """A message with inline buttons, in the private chat (here=True: where the user wrote, a group topic too).
+        buttons: [[(label, data), ...], ...] (data <= 64 bytes). -> message id or None."""
         kb = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]}
+        dest = self._dest() if here and not chat_id else {"chat_id": chat_id or self.chat_id}
         try:
             r = requests.post(self._url("sendMessage"), data={
-                "chat_id": chat_id or self.chat_id, "text": html_text[:4000], "parse_mode": "HTML",
+                **dest, "text": html_text[:4000], "parse_mode": "HTML",
                 "reply_markup": json.dumps(kb), "link_preview_options": json.dumps({"is_disabled": True})},
                 timeout=20).json()
             return (r.get("result") or {}).get("message_id")
@@ -590,12 +591,14 @@ class Telegram:
             print("[telegram] buttons failed:", repr(e)[:120])
             return None
 
-    def edit_message(self, chat_id, message_id, html_text):
-        """Replaces a message's text and removes its buttons (after Approve / Decline)."""
+    def edit_message(self, chat_id, message_id, html_text, buttons=None):
+        """Replaces a message's text and removes its buttons (after Approve / Decline), or puts new ones."""
+        extra = {"reply_markup": json.dumps({"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row]
+                                                                 for row in buttons]})} if buttons else {}
         try:
             requests.post(self._url("editMessageText"), data={
                 "chat_id": chat_id, "message_id": message_id, "text": html_text[:4000], "parse_mode": "HTML",
-                "link_preview_options": json.dumps({"is_disabled": True})}, timeout=20)
+                "link_preview_options": json.dumps({"is_disabled": True}), **extra}, timeout=20)
         except Exception as e:
             print("[telegram] edit failed:", repr(e)[:120])
 

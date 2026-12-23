@@ -205,6 +205,13 @@ def pointer(m):
     return False
 
 
+@handler(12)
+def project_file_reply(m):
+    """'Uzbek Europe' as a reply to 'Which project is this file for?': the waiting file is saved there."""
+    from linda.skills import project_files
+    return project_files.reply(m.agent, m.tg, m.t, m.reply)
+
+
 @handler(20)
 def finance_answer(m):
     """'yes' / 'add' / 'new' answers Linda's finance question."""
@@ -431,6 +438,9 @@ def on_telegram_button(agent, tg, data, chat_id, message_id):
     if data.startswith("rc:"):                              # a receipt: save / cancel
         from linda.business import receipts
         return receipts.button(agent, tg, data, chat_id, message_id)
+    if data.startswith("pf:"):                              # a project file: which project / tasks / undo
+        from linda.skills import project_files
+        return project_files.button(agent, tg, data, chat_id, message_id)
     if data.startswith("nz:"):                              # a check-in: done / later / letter / applied
         from linda.skills import proactive
         return proactive.nudge_button(agent, tg, data, chat_id, message_id)
@@ -485,6 +495,10 @@ def on_telegram_file(agent, tg, name, file_id, caption=""):
         from linda.skills import chess_coach
         with _typing(tg):
             return chess_coach.telegram_file(agent, tg, name, tg.download(file_id))
+    from linda.skills import project_files
+    if project_files.wants(tg, name, caption):            # Projects topic, or "...project..." in the caption
+        with _typing(tg):
+            return project_files.handle(agent, tg, name, file_id, caption)
     from linda.skills.applications import documents
     from linda.channels.telegram.telegram import Html, _where, written_in
     if not documents.is_document(name):

@@ -37,7 +37,7 @@ def read(image, caption="", ask=None):
     return obj
 
 
-def _gemini(image, prompt):
+def _gemini(image, prompt, mime="image/jpeg"):
     from google import genai
     from google.genai import types
     for key in KEYS:
@@ -47,7 +47,7 @@ def _gemini(image, prompt):
         for model in MODELS:
             try:
                 r = client.models.generate_content(model=model, contents=[
-                    types.Part.from_bytes(data=image, mime_type="image/jpeg"), prompt])
+                    types.Part.from_bytes(data=image, mime_type=mime), prompt])
                 if r.text:
                     return r.text
             except Exception as e:
