@@ -132,6 +132,14 @@ def run_loop(cfg, store, agent):
                     proactive.send_nudge(agent)
         except Exception as e:
             print("[scheduler] check-in:", repr(e)[:150])
+        try:
+            from linda.skills import inbox                         # application replies in your mailbox, hourly
+            if getattr(agent, "tg", None) is not None and inbox.due(store):
+                inbox.check(agent, agent.tg)
+        except Exception as e:
+            print("[scheduler] inbox:", repr(e)[:150])
+            from linda import health
+            health.record(agent, "inbox", e)
         time.sleep(30)
 
 

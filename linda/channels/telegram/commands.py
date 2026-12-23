@@ -210,6 +210,38 @@ def _projects_list(agent, tg):
                                                                             "\"add LingoMatch to projects\"")
 
 
+def _inbox(agent, tg, rest):
+    """/inbox: read new application emails now; /inbox undo: take back the last change made from an email."""
+    import threading
+    from linda.skills import inbox
+    from linda.channels.telegram.telegram import only, restore, snapshot, topic
+    if rest.strip().lower() == "undo":
+        with topic(tg, "phd"):
+            return tg.send_styled("From your email", icon="↩️", intro=inbox.undo(agent))
+    if not inbox.configured():
+        with only("private"):
+            return tg.send_styled("Inbox", icon="📬", intro="Not set up yet. Add GMAIL_ADDRESS and GMAIL_APP_PASSWORD "
+                                  "to Linda's .env (Google Account → Security → 2-Step Verification → App passwords), "
+                                  "then restart me.")
+    where = snapshot()
+
+    def run():
+        with restore(where):
+            try:
+                n = inbox.check(agent, tg)
+            except Exception as e:
+                print("[inbox]", repr(e)[:200])
+                from linda import health
+                health.record(agent, "inbox", e)
+                with only("private"):
+                    tg.send_styled("Inbox", icon="📬", intro=f"I couldn't read the mailbox: {str(e)[:150]}")
+                return
+            if not n:
+                with only("private"):
+                    tg.send_styled("Inbox", icon="📬", intro="No new replies about your applications.")
+    threading.Thread(target=run, daemon=True).start()
+
+
 def _notes_command(agent, tg, rest):
     """/notes: every quick note in full + the reference files. /notes <name>: that file in full."""
     if rest:
@@ -332,6 +364,8 @@ def _command_in_topic(agent, tg, cmd, rest):
         return _goals_list(agent, tg)
     if cmd == "projects":
         return _projects_list(agent, tg)
+    if cmd == "inbox":
+        return _inbox(agent, tg, rest)
     if cmd == "status":
         from linda import health
         from linda.channels.telegram.telegram import only
