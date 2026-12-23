@@ -208,4 +208,16 @@ tg.chat_id = "1"
 REPLY.update(project=None, guess="Qog'oz tarix", tasks=[])
 m = routing.route(ag, tg, QOGOZ)
 assert m.handled_by == "project_plan" and tg.out[-1][0].startswith("Your plan") and PF.ASK_PROJECT in tg.out[-1][0]
+# ---- 10. the same plan sent twice (again while the AI was slow): one copy, and a word that it came again
+T._where.origin = ("-100", 77)
+REPLY.update(project="Uzbek Europe", guess=None, section="content_plan", title="Twice", tasks=[])
+tg = FakeTG({"d1": b"same bytes", "d2": b"same bytes"})
+TWICE = "Plan:\n1 a - 5 January\n2 b - 6 January\n3 c - 7 January"
+assert PF.handle_text(ag, tg, TWICE) and PF.handle_text(ag, tg, TWICE)
+assert (proj / "uzbek-europe.md").read_text().count("### Twice") == 1 and "came again" in tg.out[-1][0]
+assert PF.handle(ag, tg, "a.md", "d1", "") and PF.handle(ag, tg, "b.md", "d2", "")   # the same file, renamed
+assert (proj / "uzbek-europe.md").read_text().count("### Twice") == 2 and "same file" in tg.out[-1][0]
+_, rows = tg.out[-2]
+PF.button(ag, tg, rows[-1][0][1], 1, 2)                                         # undone: sending it again saves it
+assert PF.handle(ag, tg, "a.md", "d1", "") and (proj / "uzbek-europe.md").read_text().count("### Twice") == 2
 print("all project file tests passed")

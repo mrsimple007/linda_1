@@ -189,4 +189,25 @@ time.sleep(0.5)
 assert got == ["c" * 4000], got                                                             # no more parts: flushed
 assert digest.join_parts("short", got.append) == "short"
 
+# ---- a copied /ideas list + "done": the ideas are ticked, never added a second time
+F = "Add connection with my finance sheets with the payments. it will be auto updated in my finance sheets"
+pf = digest.project_file(ag, "simple-quizzer-bot")
+pf.parent.mkdir(parents=True, exist_ok=True)
+pf.write_text(f"# Simple Quizzer\n\n## Ideas\n- [ ] {F} (22.12.2026)\n- 2026-12-23 · Opened Instagram\n"
+              f"- [ ] {F} (23.12.2026)\n- [ ] Dark mode (20.12.2026)\n\n## Log\nx\n")
+COPIED = f"🚀 simple-quizzer-bot (1 open)\n• {F}\n🚀 simple-slides-bot (1 open)\n• {F}\n\ndone"
+IDEAS = {"items": [{"tool": "project_ideas", "args": {"project": p, "ideas": [{"text": F, "done": False}]},
+                    "label": "Idea"} for p in ("simple-quizzer-bot", "simple-slides-bot")]}
+got = digest.plan(ag, COPIED, lambda s, u: json.dumps(IDEAS))                   # the reader missed the "done"
+assert all(i["done"] for it in got["items"] for i in it["args"]["ideas"])
+assert not digest.DONE_TAIL.search("Make it done\nAdd dark mode") and digest.DONE_TAIL.search("a\nb\n\nDone ✅")
+r = digest.project_ideas(ag, "simple-quizzer-bot", [{"text": F, "done": True}])
+body = pf.read_text()
+assert r == "1 marked done in simple-quizzer-bot", r
+assert body.count(f"- [x] {F}") == 2 and "- [ ] Dark mode" in body and "## Log\nx" in body   # both copies ticked
+r = digest.project_ideas(ag, "simple-quizzer-bot", [{"text": "dark MODE", "done": False}])
+assert r == "already in simple-quizzer-bot: nothing new" and pf.read_text() == body             # nothing new: unchanged
+r = digest.project_ideas(ag, "simple-quizzer-bot", [{"text": "Dark mode", "done": False}, {"text": "Export", "done": False}])
+assert r == "1 ideas in simple-quizzer-bot, 1 already there", r
+assert pf.read_text().count("Dark mode") == 1 and "- [ ] Export" in pf.read_text()
 print("all digest tests passed")

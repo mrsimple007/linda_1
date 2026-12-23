@@ -45,7 +45,9 @@ PLAN_SYSTEM = (
     "- project_ideas: feature ideas or to-dos for ONE of the user's products (Simple Slides / Simple presentation "
     "bot, SimpleQuizzer, SimpleStudy, MenVaSen, LingoMatch, Linda...). args: {{\"project\": \"<the file name from "
     "CONTEXT Projects, or the product's name if it is new>\", \"ideas\": [{{\"text\": \"<the idea, his words>\", "
-    "\"done\": true}}]}}: one entry per idea, done=true when it is marked ✅ / done. A list of ideas under a product "
+    "\"done\": true}}]}}: one entry per idea, done=true when it is marked ✅ / done, or when he pastes a list (e.g. "
+    "copied from /ideas: '🚀 project (N open)' then '• idea' lines) and writes done / qildim / готово under it: then "
+    "EVERY idea of that list is done=true. A list of ideas under a product "
     "name is ONE project_ideas item with ALL of its lines, the ✅ ones too (they are kept as done): never task_add for "
     "them. Use project_ideas only for a product in CONTEXT Projects or one he names as his own product; a brand-new "
     "app idea is save_note file=ideas ONLY, never project_ideas. Example: 'Simple presentation:\\n1. Make 16:9 ✅\\n2. "
@@ -283,6 +285,10 @@ def _tool_lines() -> str:
     return "\n".join(out)
 
 
+DONE_TAIL = re.compile(r"\n\s*(?:all\s+)?(?:done|finished|✅|готово|сделал[аи]?|qildim|bajarildi|tayyor|hammasi tayyor)"
+                       r"[\s!.✅]*$", re.I)
+
+
 def plan(agent, text, llm, where="") -> dict | None:
     from linda.business.finance import llm_json
     obj = llm_json(llm, PLAN_SYSTEM.format(tools=_tool_lines()),
@@ -317,6 +323,11 @@ def plan(agent, text, llm, where="") -> dict | None:
             continue
         label = str(it.get("label") or "").strip()[:120] or _guess_label(tool, args)
         items.append({"tool": tool, "args": args, "label": label})
+    if DONE_TAIL.search(text):                            # "<copied list>\n\ndone": the list is done
+        for it in items:
+            if it["tool"] == "project_ideas":
+                for i in it["args"]["ideas"]:
+                    i["done"] = True
     qs = [str(q).strip() for q in (obj.get("questions") or []) if str(q).strip()][:10]
     act = [str(q).strip() for q in (obj.get("act") or []) if str(q).strip()][:10]
     return {"items": items, "questions": qs, "act": act, "week_plan": obj.get("week_plan") is True}
@@ -406,11 +417,43 @@ def project_add(agent, name, about=""):
     return f"new project: {f.stem}"
 
 
+IDEA_LINE = re.compile(r"^- \[( |x)\] (.*?)(?: \(\d\d\.\d\d\.\d{4}\))?\s*$")
+
+
+def _idea_key(t):
+    return re.sub(r"\W+", "", t.lower())
+
+
 def project_ideas(agent, project, ideas):
-    """Appends the ideas to the project's file under '## Ideas' ([x] = done), dated. -> result line."""
+    """Appends the ideas to the project's file under '## Ideas' ([x] = done), dated. An idea already there is not
+    added again: marked done, it is ticked (a copied /ideas list + 'done'). -> result line."""
     f = project_file(agent, project)
     f.parent.mkdir(parents=True, exist_ok=True)
     text = f.read_text(encoding="utf-8") if f.exists() else f"# {project}\n"
+    rows, have, ticked, known = text.split("\n"), {}, 0, 0
+    for n, row in enumerate(rows):
+        m = IDEA_LINE.match(row)
+        if m:
+            have.setdefault(_idea_key(m.group(2)), []).append(n)
+    new = []
+    for i in ideas:
+        at = have.get(_idea_key(i["text"]))
+        if not at:
+            new.append(i)
+            have[_idea_key(i["text"])] = [-1]
+            continue
+        known += 1
+        if i["done"]:
+            for n in at:                                   # every copy of it (older duplicates too)
+                if n >= 0 and rows[n].startswith("- [ ]"):
+                    rows[n], ticked = "- [x]" + rows[n][5:], ticked + 1
+    text = "\n".join(rows)
+    if not new:
+        if ticked:
+            f.write_text(text, encoding="utf-8")
+            return f"{known} marked done in {f.stem}"
+        return f"already in {f.stem}: nothing new"
+    ideas = new
     lines = [f"- [{'x' if i['done'] else ' '}] {i['text']} ({datetime.date.today():%d.%m.%Y})" for i in ideas]
     if "\n## Ideas" not in "\n" + text:
         text = text.rstrip() + "\n\n## Ideas\n"
@@ -421,7 +464,8 @@ def project_ideas(agent, project, ideas):
     text = text[:head] + block + (text[end:] if nxt != -1 else "")
     f.write_text(text, encoding="utf-8")
     done = sum(i["done"] for i in ideas)
-    return f"{len(ideas)} ideas in {f.stem}" + (f" ({done} done)" if done else "")
+    return f"{len(ideas)} ideas in {f.stem}" + (f" ({done} done)" if done else "") + \
+        (f", {known} already there" + (" (marked done)" if ticked else "") if known else "")
 
 
 def _client_log_id(agent):

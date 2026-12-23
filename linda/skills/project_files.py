@@ -26,6 +26,7 @@ IMAGE_EXT = (".jpg", ".jpeg", ".png", ".webp")
 EXT = TEXT_EXT + IMAGE_EXT + (".pdf", ".docx")
 MAX_TEXT = 60000                   # characters kept in the .md (a long PDF is cut, the original file stays whole)
 PENDING_S = 600                    # a file waiting for "which project?"
+SEEN_S = 6 * 3600                  # the same file / text again within this: not saved twice
 UNDO_S = 48 * 3600
 ASK_PROJECT = "Which project is this file for?"
 PROJECT_WORDS = re.compile(r"\b(project|loyiha\w*|проект\w*)\b", re.I)
@@ -209,6 +210,16 @@ def handle_text(agent, tg, text):
 
 
 def _process(agent, tg, name, data, text, caption):
+    import hashlib
+    key = "pf:seen:" + hashlib.sha1(data if data is not None else text.encode()).hexdigest()[:16]
+    seen = agent.store.get(key) or ""
+    if seen and time.time() - float(seen.split("|")[0]) < SEEN_S:
+        stem = seen.split("|", 1)[1]
+        tg.send(f"Already saved{f' to {stem}' if stem else ', waiting for which project'}: the same "
+                f"{'file' if data is not None else 'text'} came again, so I kept one copy.")
+        print(f"[project file] {name}: the same again, not saved twice")
+        return True
+    agent.store.set(key, f"{time.time()}|")
     a = analyze(agent, name, caption, text)
     print(f"[project file] {name} ({len(text)} chars) -> {a['project'] or '?'} / {a['section']}, "
           f"{len(a['tasks'])} tasks")
@@ -248,8 +259,11 @@ def finish(agent, tg, rid, project, chat_id=None, message_id=None):
         agent.store.set(f"pf:{rid}", "null")
         return _say(tg, chat_id, message_id, "That file waited too long. Send it again, please.")
     a = meta["a"]
-    saved = save(agent, project, meta["name"], None if meta.get("typed") else path.read_bytes(), meta["text"],
-                 a["section"], a["title"])
+    import hashlib
+    raw_bytes = None if meta.get("typed") else path.read_bytes()
+    key = "pf:seen:" + hashlib.sha1(raw_bytes if raw_bytes is not None else meta["text"].encode()).hexdigest()[:16]
+    saved = save(agent, project, meta["name"], raw_bytes, meta["text"], a["section"], a["title"])
+    agent.store.set(key, f"{time.time()}|{saved['stem']}")
     path.unlink(missing_ok=True)
     meta.update(saved=saved, at=time.time())
     agent.store.set(f"pf:{rid}", json.dumps(meta))
@@ -304,6 +318,7 @@ def button(agent, tg, data, chat_id, message_id):
         if time.time() - meta["at"] > UNDO_S:
             tg.edit_message(chat_id, message_id, "Too late to undo this one: edit the project file instead.")
             return "Too late"
+        _forget(agent, meta)                              # before the file goes: sent again, it is saved again
         msg = undo(saved)
         for t in meta.get("tasks_made") or []:
             agent.store.x("DELETE FROM tasks WHERE id=? AND status='open'", (t,))   # a done one stays
@@ -329,6 +344,17 @@ def button(agent, tg, data, chat_id, message_id):
                         + ". Undo takes back the file and these tasks.", [[("↩️ Undo", f"pf:u:{rid}")]])
         return "Tasks added"
     return ""
+
+
+def _forget(agent, meta):
+    import hashlib
+    raw = meta["text"].encode() if meta.get("typed") else None
+    if raw is not None:
+        agent.store.x("DELETE FROM kv WHERE k=?", ("pf:seen:" + hashlib.sha1(raw).hexdigest()[:16],))
+    elif meta.get("saved", {}).get("file"):
+        f = pathlib.Path(meta["saved"]["file"])
+        if f.exists():
+            agent.store.x("DELETE FROM kv WHERE k=?", ("pf:seen:" + hashlib.sha1(f.read_bytes()).hexdigest()[:16],))
 
 
 def make_tasks(agent, tasks, project) -> list:
