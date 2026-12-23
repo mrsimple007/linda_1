@@ -147,6 +147,7 @@ assert c["goals"]["driving_test_date"] == "2027-01-10" and c["goals"]["instrumen
 assert [(j["id"], j["action"]) for j in c["schedule"]] == [("morning", "morning_briefing"), ("birthdays", "birthdays"),
                                                            ("practice", "practice_reminder"), ("evening", "evening_checkin"),
                                                            ("backup", "backup"), ("payments", "payments"),
+                                                           ("whats_new", "whats_new"),
                                                            ("find_norway", "find_norway"),
                                                            ("find_germany", "find_germany")]   # always added
 cfg["goals"]["driving_test_date"] = "10/01/2027"                       # even a raw, non-ISO value must not crash the planner

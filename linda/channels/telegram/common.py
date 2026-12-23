@@ -38,6 +38,20 @@ GROUPS = [
     ("⚙️ System", [("status", "jobs, backup, AI models, errors"), ("topics", "the group topics"),
                   ("topics_setup", "create missing topics"), ("admin", "this list")]),
 ]
+# /admin's last part: the whole way of one application
+APPLY_GUIDE = [
+    "1. <b>Find</b>: the Monday search finds PhDs and ML/AI jobs for you (or <code>/norway find</code>, "
+    "<code>/germany find</code>); <code>/deadlines</code> shows what is closest",
+    "2. <b>Letter</b>: <code>/letter norway 3</code> (or \"/letter the AKVA one\"): the .docx comes with the "
+    "deadline and the apply link",
+    "3. <b>Send</b>: if the ad wants email, the card shows the email with your documents: ✅ Approve sends it from "
+    "your Gmail and marks the row applied. A form ad: open the link and apply there",
+    "4. <b>Mark</b>: applied through a form? Write \"norway 3 applied\" (or just \"applied\" after the letter)",
+    "5. <b>Replies</b>: your inbox is read every hour: applied, interview, rejected are marked by themselves, with "
+    "the email's date (or write \"norway 3 interview 20.12\")",
+    "6. <b>Interview</b>: a prep sheet and a prep task come by themselves; <code>/prep norway 3</code> any time",
+    "Your documents: send them as files or photos with a caption; <code>/docs</code> lists them",
+]
 MENU = ["admin", "today", "tasks", "done", "ideas", "goals", "deadlines", "letter", "applied", "payments", "summary",
         "status"]
 _DESC = {c.split()[0]: d for _, items in GROUPS for c, d in items}

@@ -409,9 +409,10 @@ def _command_in_topic(agent, tg, cmd, rest):
                                                      "as files, with a caption like \"my CV\" or \"master transcript\".",
                               footer="Remove one: /docs remove cv")
     if cmd in ("admin", "commands"):
-        from linda.channels.telegram.common import GROUPS
+        from linda.channels.telegram.common import APPLY_GUIDE, GROUPS
         from linda.channels.telegram.telegram import only
         sections = [(head, [f"<code>/{esc(c)}</code> · {esc(d)}" for c, d in items]) for head, items in GROUPS]
+        sections.append(("🧭 How to apply, start to finish", APPLY_GUIDE))
         with only("private"):
             return tg.send_styled("All commands", sections, icon="🧭",
                                   footer="Plain words work too: \"norway 3 applied\", \"+50000 salary\", a voice note…")
