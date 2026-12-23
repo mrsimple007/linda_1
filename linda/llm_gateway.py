@@ -6,7 +6,11 @@ cache for repeated calls, and counts per model for /status.
 Routes (config.yaml llm.routes overrides them): the long-message reader and the job scoring send long prompts, so
 they start with Gemini (high free limits); chat answers start with Groq (fast). A model whose name starts with one of
 SMALL is skipped for a prompt bigger than its per-minute budget (Groq free: 8K tokens a minute), so the call goes
-straight to a model that can take it instead of failing and resting."""
+straight to a model that can take it instead of failing and resting.
+
+A timeout or a 5xx is the MODEL being slow or overloaded, not the key: every other key with the same model is
+skipped for this call and rests SIBLING_REST_S (five Gemini keys on one model used to cost 5 x 30 s). A 429 is per
+key: the next key is still tried."""
 import hashlib
 import time
 
@@ -15,6 +19,7 @@ ROUTES = {"reader": ["gemini-[0-9]*", "groq", "groq-20b", "mistral", "gemini-lit
           "general": []}                                   # [] = the configured order (config.yaml providers)
 SMALL = {"groq": 6000}                                     # name prefix -> max prompt tokens per call
 CACHE_S, CACHE_MAX = 900, 200
+SIBLING_REST_S = 60
 _cache, STATS = {}, {}
 
 
@@ -43,10 +48,12 @@ def ask(agent, system, user, temp=0.2, task="general", timeout=30, accept=None):
     if hit and time.time() - hit[0] < CACHE_S:
         return hit[1]
     msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-    size = _tokens(system, user)
+    size, slow = _tokens(system, user), set()
     for p in _order(agent, task):
         if any(p.name.startswith(k) and size > lim for k, lim in SMALL.items()):
             continue                                       # too big for its per-minute budget: next model
+        if _model(p) in slow:
+            continue                                       # the same model just timed out on another key
         try:
             if not p.ready():
                 continue
@@ -70,7 +77,28 @@ def ask(agent, system, user, temp=0.2, task="general", timeout=30, accept=None):
             except Exception:
                 pass
             print(f"[llm {getattr(p, 'name', '?')}] failed: {repr(e)[:120]}")
+            if _model_wide(e):
+                slow.add(_model(p))
+                _rest_siblings(agent, p)
     return ""
+
+
+def _model(p):
+    return (str(getattr(p, "base_url", "")), getattr(p, "model", None) or p.name)
+
+
+def _model_wide(e):
+    """A timeout or a server error (5xx): the model itself is slow or overloaded, whichever key asks."""
+    code = getattr(e, "status_code", 0) or 0
+    return code >= 500 or "Timeout" in repr(e) or "timed out" in str(e).lower()
+
+
+def _rest_siblings(agent, p):
+    """The other keys of this model rest a little, so the next call does not wait on them either."""
+    until = time.time() + SIBLING_REST_S
+    for q in getattr(agent, "providers", None) or []:
+        if q is not p and _model(q) == _model(p) and getattr(q, "cool_until", 0) < until:
+            q.cool_until = until
 
 
 def _count(name, ok):

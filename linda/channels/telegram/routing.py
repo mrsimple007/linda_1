@@ -38,7 +38,9 @@ def _strip_copied_sender(t):
     return "\n".join(lines).strip() or t
 
 
-STATUS = {"stats": "📊 Checking your bots' numbers…", "default": "⏳ Looking into it…"}
+STATUS = {"stats": "📊 Checking your bots' numbers…", "default": "⏳ Looking into it…", "file": "📎 Reading the file…"}
+SLOW_S = 20
+SLOW = "⏳ Still on it: the free AI models are slow right now. No need to send it again, I'll answer here."
 
 
 @contextlib.contextmanager
@@ -60,7 +62,7 @@ def _typing(tg, status=None):
             _keep()
 
     def _keep():
-        n = 0
+        n, t0, slow_said = 0, time.time(), False
         while not stop.is_set():
             try:
                 tg.typing()
@@ -76,6 +78,15 @@ def _typing(tg, status=None):
                 pass
             n += 1
             stop.wait(4 if n > 1 else 2)
+            if not slow_said and time.time() - t0 > SLOW_S:
+                slow_said = True
+                with lock:
+                    mid = None if stop.is_set() else sid.get("id")
+                if mid and hasattr(tg, "edit_message"):
+                    try:
+                        tg.edit_message(tg._dest()["chat_id"], mid, SLOW)
+                    except Exception:
+                        pass
     threading.Thread(target=keep, daemon=True).start()
     try:
         yield
@@ -506,7 +517,7 @@ def on_telegram_file(agent, tg, name, file_id, caption=""):
             return chess_coach.telegram_file(agent, tg, name, tg.download(file_id))
     from linda.skills import project_files
     if project_files.wants(tg, name, caption):            # Projects topic, or "...project..." in the caption
-        with _typing(tg):
+        with _typing(tg, STATUS["file"]):
             return project_files.handle(agent, tg, name, file_id, caption)
     from linda.skills.applications import documents
     from linda.channels.telegram.telegram import Html, _where, written_in

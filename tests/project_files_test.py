@@ -220,4 +220,32 @@ assert (proj / "uzbek-europe.md").read_text().count("### Twice") == 2 and "same 
 _, rows = tg.out[-2]
 PF.button(ag, tg, rows[-1][0][1], 1, 2)                                         # undone: sending it again saves it
 assert PF.handle(ag, tg, "a.md", "d1", "") and (proj / "uzbek-europe.md").read_text().count("### Twice") == 2
+# ---- 11. a slow answer: the status line becomes "still on it, no need to send it again"
+import time as _t  # noqa: E402
+
+
+class StatusTG(FakeTG):
+    def typing(self):
+        pass
+
+    def send_status(self, text):
+        self.out.append((text, []))
+        return 42
+
+    def delete_message(self, mid):
+        self.out.append(("deleted", mid))
+
+    def _dest(self):
+        return {"chat_id": "-100"}
+
+
+routing.SLOW_S = 2.5
+tg = StatusTG({})
+with routing._typing(tg, routing.STATUS["file"]):
+    _t.sleep(9)
+assert tg.out[0][0] == "📎 Reading the file…" and tg.edits[-1][0] == routing.SLOW and tg.out[-1] == ("deleted", 42)
+tg = StatusTG({})
+with routing._typing(tg, "⏳ Looking into it…"):
+    _t.sleep(2.2)
+assert not tg.edits                                                              # a quick answer: never "slow"
 print("all project file tests passed")
