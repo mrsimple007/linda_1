@@ -78,6 +78,18 @@ PROJECT = """# Simple Slides: progress log
 - [ ] Add hamyon api (22.12.2026)
 """
 
+AREAS = """## 4. Research Ideas
+
+Areas worth exploring:
+
+- Improving LLM robustness.
+- Privacy-preserving AI.
+
+Linda should help me:
+- Save research questions.
+"""
+areas = index.parse(AREAS, "idea")
+assert [(a["kind"], a["title"]) for a in areas] == [("area", "Improving LLM robustness"), ("area", "Privacy-preserving AI")]
 ideas = index.parse(IDEAS, "idea")
 assert [(i["title"], i["status"], i["section"]) for i in ideas] == [
     ("Linda", "in_progress", "AI Projects"), ("LingoMatch", "planned", "AI Projects"),

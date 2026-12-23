@@ -399,6 +399,9 @@ def nudge_candidates(agent, today=None):
         for title, added, status in _entries(agent, which):
             out.append((f"{which}:{title.lower()}", kind, title, added, f"status {status}"))
     from linda.memory import index
+    for r in index.items(agent, "area"):                      # "Areas worth exploring" in ideas.md
+        out.append((f"area:{r['title'][:60].lower()}", f"area you wanted to explore ({r['section']})", r["title"],
+                    None, "an interest area, not a task"))
     for r in index.items(agent, "project_idea", active=True):
         out.append((f"pidea:{r['project']}:{r['title'][:60].lower()}", f"idea for {r['project']}", r["title"],
                     index.added_date(r), "not done yet"))
@@ -525,7 +528,8 @@ def send_nudge(agent, tg=None):
         return True
     icon = {"open task": "✅", "idea": "💡", "goal": "🎯", "client": "🤝", "PhD position to apply for": "🎓",
             "note you saved": "🧠"}.get(c[1], "🎹" if c[1].startswith("song") else "🚀" if c[1].startswith("idea for")
-                                       else "📚" if c[1].startswith("part of") else "👀")
+                                       else "📚" if c[1].startswith("part of") else "🧭" if c[1].startswith("area")
+                                       else "👀")
     import random
     title = random.choice(("Hey, remember this?", "Random check", "Just noticed", "Quick question", "Looking back"))
     row = re.search(r"\b((?:Sheet2 )?row \d+)", c[2]) if c[0].startswith("phd:") else None

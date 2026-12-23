@@ -7,6 +7,7 @@ your hand edits show up at once.
 
 Kinds:  idea, goal               "### Title" (+ Status / Priority / Potential / Added lines), or a "## 3. Piano"
                                   section with a Status right under it, or a "- [ ] text" checklist line
+        area                      a bullet of the list after "Areas worth exploring:" (ideas.md sections without entries)
         project_idea              "- [ ] text (22.12.2026)" lines under "## Ideas" in projects/<name>.md
         progress                  "- 2026-12-20 · text" lines in projects/<name>.md"""
 import datetime
@@ -22,6 +23,8 @@ META = re.compile(r"instruction|how linda|for linda|my daily system", re.I)     
 FIELD = re.compile(r"^\s*[-*]?\s*\*\*(Status|Priority|Potential|Added):?\*\*:?\s*(.+?)\s*$", re.I)
 CHECK = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$")
 DATED = re.compile(r"\s*\((\d\d)\.(\d\d)\.(\d{4})\)\s*$")
+AREA_INTRO = re.compile(r"(areas?\b|worth exploring|to explore|of interest).*:\s*$", re.I)   # "Areas worth exploring:"
+BULLET = re.compile(r"^\s*[-*]\s+(?!\[)(?!\*\*)(.+?)\s*$")
 PROGRESS = re.compile(r"^\s*-\s+(\d{4}-\d\d-\d\d)\s+·\s+(.+?)\s*$")
 
 
@@ -43,6 +46,7 @@ def parse(text, kind, project=None):
     """Markdown -> list of item dicts. kind = 'idea' / 'goal' for the memory files, 'project' for projects/*.md."""
     lines = text.splitlines()
     items, section, cur, in_ideas = [], "", None, False
+    area, area_done = False, set()                        # inside the first "Areas ...:" list of a section
 
     def close():
         nonlocal cur
@@ -57,6 +61,7 @@ def parse(text, kind, project=None):
             close()
             if level == 2:
                 section, in_ideas = name, name.lower().startswith("ideas")
+            area = False
             if kind != "project" and not META.search(section) and not META.search(name):
                 # a "### Title" entry, or a "## 3. Piano" section that carries its own Status
                 cur = {"kind": kind, "line": n, "section": section, "title": name, "_body": [], "status": None,
@@ -79,6 +84,21 @@ def parse(text, kind, project=None):
                               "project": project})
             continue
         if META.search(section):
+            continue
+        if kind == "idea" and (cur is None or cur["status"] is None) and section not in area_done \
+                and AREA_INTRO.search(line):
+            area, cur = True, None                        # the list after this line: interest areas
+            continue
+        if area:
+            b = BULLET.match(line)
+            if b:
+                items.append({"kind": "area", "line": n, "section": section, "title": b[1].rstrip("."), "body": "",
+                              "status": "area", "priority": None, "potential": None, "added": None, "done": 0,
+                              "project": project})
+                continue
+            if line.strip():                              # the list ended: only the first one counts
+                area = False
+                area_done.add(section)
             continue
         f = FIELD.match(line)
         if f and cur is not None:
