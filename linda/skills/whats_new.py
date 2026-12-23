@@ -15,7 +15,9 @@ SYSTEM = (
     "below (one change each), write 3 to 8 bullet points: group related commits, keep only what changes what she "
     "does or how she should work, skip pure refactors and tests unless they matter to him. Each bullet starts with "
     "a short bold title: '- **Title.** text'. Then ONE line that starts with 'LOG: ' summing up the week in one "
-    "sentence for her progress log. Plain words, no dashes as punctuation, no emoji, nothing that is not in the commits.")
+    "sentence for her progress log. HE is speaking TO her: 'my mailbox', 'my sheet', 'I gave you', 'you now ...'; "
+    "never 'your mailbox', never 'Linda' or 'she' in the third person. Plain words, no dashes as punctuation, no "
+    "emoji, and only what the commits say (do not guess timings or details).")
 
 
 def commits(since, until=None, root=ROOT):
