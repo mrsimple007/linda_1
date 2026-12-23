@@ -7,7 +7,7 @@ JOB_ACTIONS = {"morning": "morning_briefing", "practice": "practice_reminder",
                "telegram_morning": "telegram_morning", "reminders": "reminders",
                "client_followups": "client_followups", "weekly_review": "weekly_review",
                "chess_coach": "chess_coach", "backup": "backup", "nudge": "nudge",
-               "find_norway": "find_norway", "find_germany": "find_germany"}
+               "find_norway": "find_norway", "find_germany": "find_germany", "payments": "payments"}
 RETRY = ("telegram_morning", "backup")   # + PROACTIVE: failures are retried on the next pass (30 s)
 PROACTIVE = {"reminders": "send_reminders", "client_followups": "send_followups", "weekly_review": "send_weekly_review",
              "nudge": "send_nudge"}
@@ -30,7 +30,7 @@ def due_jobs(jobs, store, now):
         yield j
 
 
-JOB_TOPIC = {"reminders": "tasks", "nudge": "reminders", "birthdays": "tasks", "evening_checkin": "tasks",
+JOB_TOPIC = {"payments": "finance", "reminders": "tasks", "nudge": "reminders", "birthdays": "tasks", "evening_checkin": "tasks",
              "weekly_review": "general", "practice_reminder": "music", "client_followups": "clients",
              "chess_coach": "chess"}            # the rest (morning message, news, backup alerts) goes to General
 
@@ -50,6 +50,9 @@ def _run_job(agent, name):
             print("[scheduler] telegram_morning: Telegram is not configured")
             return True
         return briefing.send_morning(agent, tg) is not False
+    if name == "payments":                                 # the bots' payments into my_finance, nightly
+        from linda.business import bot_payments
+        return bot_payments.job(agent)
     if name in ("find_norway", "find_germany"):           # weekly /norway find and /germany find
         from linda.skills import phd
         tg = getattr(agent, "tg", None)

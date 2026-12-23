@@ -290,6 +290,20 @@ def applications(m):
     return bool(phd.telegram_text(m.agent, m.tg, m.t))
 
 
+FINANCE_COMMANDS = {"summary", "balance", "finance", "undo"}   # handled by the finance chat (PIN, entries)
+
+
+@handler(45)
+def command_first(m):
+    """/payments, /letter, /tasks...: straight to the command, before the money handlers (which read words like
+    'payment' and would ask for the PIN). The finance commands go on to the finance handlers."""
+    c = re.match(r"^/(\w+)(?:@\w+)?\s*(.*)$", m.t, re.S)
+    if not c or c.group(1).lower() in FINANCE_COMMANDS:
+        return False
+    _command(m.agent, m.tg, c.group(1).lower(), c.group(2).strip())
+    return True
+
+
 @handler(50)
 def read_and_file(m):
     """A long message, or anything written in a filing topic (Ideas, Piano/Guitar, Tasks...): the one message path."""

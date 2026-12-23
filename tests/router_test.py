@@ -20,7 +20,7 @@ understand.handle = lambda agent, tg, t, where="", here=None, hints="": calls.ap
 chess_coach.telegram_text = lambda agent, tg, t: t.strip() in ("Nf3", "hint")
 clients.telegram_text = lambda agent, tg, t: t.lower().startswith("client ")
 bot_stats.telegram_text = lambda agent, tg, t: "users in quizzer" in t.lower()
-R.finance_gate = lambda agent, tg, t: "my balance" in t.lower()
+R.finance_gate = lambda agent, tg, t: "my balance" in t.lower() or t == "/summary"
 R.fin_refine = lambda agent, tg, t: False
 R._command = lambda agent, tg, cmd, rest: calls.append(("command", cmd, rest))
 R._free_text = lambda agent, tg, t: calls.append(("free", t))
@@ -88,14 +88,17 @@ CASES = [
     ("applied norway 2", None, "applications"),
     ("norway 3 interview 20.12", None, "applications"),
     ("117 rejected", None, "applications"),
-    ("/tasks", None, "command"),
-    ("/letter norway 2", None, "command"),
+    ("/tasks", None, "command_first"),
+    ("/letter norway 2", None, "command_first"),
+    ("/payments november", None, "command_first"),        # was caught by the finance PIN question ("payment")
+    ("/payments", None, "command_first"),
     ("Idea 10 - Learning stage", "music", "read_and_file"),  # a song stage in Piano/Guitar: was saved as an idea
     ("add the lingo match to projects", "ideas", "read_and_file"),
     ("call the bank\nbuy milk and bread", None, "read_and_file"),
     ("what projects do i have?", None, "free_text"),
     ("Today I practiced Idea 10 for 20 mins on piano", None, "free_text"),
     ("+50000 salary", None, "finance_entries"),
+    ("/summary", None, "finance_questions"),                # finance commands still go to the finance handlers
     ("83000 taxi", None, "finance_entries"),                  # unsigned: rewritten to -83000 taxi first
     ("what is my balance", None, "finance_questions"),
     ("I want to apply for this", None, "pointer"),

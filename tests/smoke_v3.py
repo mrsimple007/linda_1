@@ -146,7 +146,8 @@ c = cfgmod.load(str(user_cfg), quiet=True)
 assert c["goals"]["driving_test_date"] == "2027-01-10" and c["goals"]["instruments"] == ["piano", "guitar"]
 assert [(j["id"], j["action"]) for j in c["schedule"]] == [("morning", "morning_briefing"), ("birthdays", "birthdays"),
                                                            ("practice", "practice_reminder"), ("evening", "evening_checkin"),
-                                                           ("backup", "backup"), ("find_norway", "find_norway"),
+                                                           ("backup", "backup"), ("payments", "payments"),
+                                                           ("find_norway", "find_norway"),
                                                            ("find_germany", "find_germany")]   # always added
 cfg["goals"]["driving_test_date"] = "10/01/2027"                       # even a raw, non-ISO value must not crash the planner
 assert any(i.kind == "quiz" for i in build_plan(store, cfg, 30))

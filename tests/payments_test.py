@@ -114,4 +114,21 @@ assert api.rows[4] == [to_serial(dt.date(2026, 12, 31)), "Income", 2762500, "Sim
 assert B.update_sheet(ag, 2026, 12, sums) == []                                  # already right: nothing changes
 ag.store.set("payments:last", json.dumps({"changes": ch, "month": [2026, 12]}))
 assert B.undo(ag).startswith("↩️") and api.rows[2][2] == 4226000 and api.rows[4][3] == ""
+# ---- nightly: the current month quietly; on the 1st also the month that ended, with one message
+B.totals = lambda agent, y, m, run=None: sums
+ran, cards = [], []
+B.update_sheet = lambda agent, y, m, s, sheet=None: ran.append((y, m)) or []
+
+
+class TG:
+    def send_styled(self, title, *a, **k):
+        cards.append(title)
+
+
+ag.tg = TG()
+B.job(ag, today=dt.date(2026, 12, 23))
+assert ran == [(2026, 12)] and cards == []
+ran.clear()
+B.job(ag, today=dt.date(2027, 1, 1))
+assert ran == [(2026, 12), (2027, 1)] and cards == ["Bot payments · December 2026 (final)"]
 print("all payments tests passed")

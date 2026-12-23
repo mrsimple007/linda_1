@@ -10,28 +10,39 @@ FEEDS = ["https://feeds.bbci.co.uk/news/world/rss.xml", "https://feeds.bbci.co.u
          "https://feeds.bbci.co.uk/news/technology/rss.xml", "https://feeds.npr.org/1001/rss.xml"]
 TG_WORDS = re.compile(r"telegram|\bsend\b|отправ|пришли|yubor|jo'?nat", re.I)
 PLAN_WORDS = re.compile(r"\bplans?\b|\btasks?\b|\bto-?do\b|планы?\b|задач|rejalar|vazifa", re.I)
-COMMANDS = [("start", "Meet Linda"), ("today", "News, today's tasks and birthdays"),
-            ("stats", "Ask about your bots: users, activity, payments"),
-            ("client", "Add or show a client"), ("clients", "All clients and their progress"),
-            ("news", "Latest headlines with links"), ("tasks", "Your open tasks"),
-            ("birthdays", "All saved birthdays"), ("plans", "Add today's plans"), ("idea", "Save an idea"), ("ideas", "Your ideas and each project's open ideas"),
-            ("goals", "Your active goals"), ("projects", "Your projects: tasks, ideas, last progress"),
-            ("status", "Is everything working: jobs, backup, AI models, errors"),
-            ("goal", "Save a goal"), ("done", "Mark a task done"), ("notes", "Everything I remember"),
-            ("reminders", "Deadlines coming up and overdue"), ("followups", "Clients waiting for action"),
-            ("review", "Weekly review"), ("songs", "Your songs: learning, learned, want to learn"),
-            ("chess", "Chess coach: your weaknesses from your own games"),
-            ("puzzle", "A chess puzzle from your own mistakes"),
-            ("deadlines", "Applications: nearest deadlines"), ("norway", "Norway: /norway find = new PhDs and ML/AI jobs"),
-            ("germany", "Germany: /germany find = new PhDs and ML/AI jobs"),
-            ("letter", "Letter: /letter norway 2, /letter germany 4, a link or a pasted ad"),
-            ("applied", "Mark a row as applied: /applied norway 2"),
-            ("result", "Interview / rejected / offer: /result norway 2 interview"),
-            ("prep", "Interview prep sheet: /prep norway 2"),
-            ("inbox", "Read application replies from your email now (/inbox undo)"),
-            ("email", "Application email as a Gmail draft: /email norway 3"),
-            ("docs", "Your application documents (CV, diplomas...)"),
-            ("payments", "Bot payments of the month into my_finance (/payments november)"), ("topics", "Group topics: where finance, PhD and task messages go"), ("topics_setup", "Create the missing group topics")]
+# /admin: every command, by area (all of them work when typed; the "/" menu shows only MENU)
+GROUPS = [
+    ("📋 Every day", [("today", "news, today's tasks and birthdays"), ("tasks", "your open tasks"),
+                      ("done exam", "mark a task done"), ("plans gym; read 20 pages", "today's plans as tasks"),
+                      ("reminders", "deadlines coming up and overdue"), ("notes", "everything I remember"),
+                      ("news", "latest headlines"), ("birthdays", "all saved birthdays")]),
+    ("💡 Ideas, goals, projects", [("ideas", "your ideas and each product's open ideas"), ("idea …", "save an idea"),
+                                  ("goals", "your goals"), ("goal …", "save a goal"),
+                                  ("projects", "projects: tasks, ideas, last progress"), ("review", "weekly review")]),
+    ("🎓 Applications", [("deadlines", "nearest open deadlines (all sheets)"),
+                         ("norway find", "new PhDs + ML/AI jobs in Norway → Norway sheet"),
+                         ("germany find", "the same for Germany → Germany sheet"),
+                         ("letter norway 3", "letter (.docx); email ads also get the Approve card"),
+                         ("applied norway 3", "mark applied (or write \"norway 3 applied\")"),
+                         ("result norway 3 interview 20.12", "interview / rejected / offer / task"),
+                         ("prep norway 3", "interview prep sheet"), ("email norway 3", "application email card"),
+                         ("docs", "your documents (send files with a caption)"),
+                         ("inbox", "read application replies from your email now")]),
+    ("💰 Money and bots", [("summary", "this month's money (asks your PIN)"),
+                          ("payments", "bot payments into my_finance (automatic every night)"),
+                          ("stats", "questions about your bots"), ("clients", "agency clients"),
+                          ("client …", "add or show a client"), ("followups", "clients waiting for action")]),
+    ("🎹 Music and chess", [("songs", "your songs and stages"), ("chess", "chess coach"),
+                           ("puzzle", "a puzzle from your own mistakes")]),
+    ("⚙️ System", [("status", "jobs, backup, AI models, errors"), ("topics", "the group topics"),
+                  ("topics_setup", "create missing topics"), ("admin", "this list")]),
+]
+MENU = ["admin", "today", "tasks", "done", "ideas", "goals", "deadlines", "letter", "applied", "payments", "summary",
+        "status"]
+_DESC = {c.split()[0]: d for _, items in GROUPS for c, d in items}
+_DESC.update({"letter": "letter for a row: /letter norway 3", "applied": "mark applied: /applied norway 3",
+              "done": "mark a task done: /done exam", "admin": "all commands"})
+COMMANDS = [(c, _DESC[c][:1].upper() + _DESC[c][1:]) for c in MENU]   # the short "/" menu
 
 S = {
     "en": {"morning": "Good morning, {user}", "hello": "Hello, {user}", "intro": "Linda is here. Write me today's plans, one per line, and I'll save "

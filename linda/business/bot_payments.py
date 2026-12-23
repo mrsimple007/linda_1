@@ -138,5 +138,31 @@ def undo(agent, sheet=None):
     return "↩️ Undone: the payment rows are back to what they were."
 
 
+def job(agent, today=None):
+    """Nightly (scheduler 'payments'): the current month quietly; on the 1st, the month that just ended, with one
+    message. The databases are the truth: the sheet follows them, so nothing is forgotten. -> True when it ran."""
+    import calendar as _cal
+    if getattr(agent, "finance", None) is None:
+        return True
+    today = today or dt.date.today()
+    months = [(today.year, today.month)]
+    if today.day == 1:
+        prev = today - dt.timedelta(days=1)
+        months.insert(0, (prev.year, prev.month))
+    for y, m in months:
+        sums = totals(agent, y, m)
+        changes = update_sheet(agent, y, m, sums)
+        print(f"[payments] {y}-{m:02d}: {len(changes)} rows changed")
+        closing = (y, m) != (today.year, today.month)
+        tg = getattr(agent, "tg", None)
+        if closing and tg is not None:                    # the month is over: one summary
+            from linda.channels.telegram.telegram import esc, topic
+            lines = [f"• <b>{esc(name)}</b>: {n} payments · {fmt(uzs)} UZS" for name, n, uzs in sums]
+            with topic(tg, "finance"):
+                tg.send_styled(f"Bot payments · {_cal.month_name[m]} {y} (final)", [("", lines)], icon="💰",
+                               footer="Written to my_finance. /payments undo takes it back")
+    return True
+
+
 def fmt(n):
     return f"{n:,}".replace(",", " ")

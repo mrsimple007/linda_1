@@ -397,6 +397,13 @@ def _command_in_topic(agent, tg, cmd, rest):
                               intro="" if lines else "No documents yet. Send your CV, diplomas and transcripts to me "
                                                      "as files, with a caption like \"my CV\" or \"master transcript\".",
                               footer="Remove one: /docs remove cv")
+    if cmd in ("admin", "commands"):
+        from linda.channels.telegram.common import GROUPS
+        from linda.channels.telegram.telegram import only
+        sections = [(head, [f"<code>/{esc(c)}</code> · {esc(d)}" for c, d in items]) for head, items in GROUPS]
+        with only("private"):
+            return tg.send_styled("All commands", sections, icon="🧭",
+                                  footer="Plain words work too: \"norway 3 applied\", \"+50000 salary\", a voice note…")
     if cmd == "payments":
         return _payments(agent, tg, rest)
     if cmd == "inbox":
