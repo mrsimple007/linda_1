@@ -47,7 +47,7 @@ def tabs(cfg):
 
 # A row is (tab, number). Sheet1 rows are written as before ("117"); the others as "norway 5", "germany 4"
 # ("s2-5" and "s3-4" work too).
-SHEET_WORD = r"s(?:heet)?\s?[123]|norway|norge|germany|deutschland"
+SHEET_WORD = r"s(?:heets?)?\s?[123]|norway|norge|germany|deutschland"
 REF = re.compile(r"(?i)^\s*(?:(" + SHEET_WORD + r")\s*(?:row\s*|[-:#]\s*)?|row\s*|a)?(\d{1,4})\s*$")
 
 
@@ -111,6 +111,11 @@ RESULT_WORDS = (("interview", r"interview\w*|intervyu|suhbat\w*|собеседо
                 ("rejected", r"reject\w*|rad etil\w*|rad qilin\w*|отказ\w*|declined"),
                 ("offer", r"offer\w*|taklif\w*|оффер\w*|accepted"),
                 ("task", r"test task|task|topshiriq|тестов\w* задани\w*"))
+
+
+class InputProblem(RuntimeError):
+    """Something about what was typed (a row that does not exist, an ad that cannot be read): the user gets one short
+    line about it. Other errors stay in the log."""
 
 
 class Sheet:
@@ -260,7 +265,7 @@ def result_of(word):
 
 
 _RW = "|".join(p for _, p in RESULT_WORDS)
-_REFW = r"(?:(?:s(?:heet)?\s?[123]|norway|norge|germany|deutschland)\s*(?:row\s*|[-:]\s*)?|row\s*)?[aA]?\d{1,4}"
+_REFW = r"(?:(?:s(?:heets?)?\s?[123]|norway|norge|germany|deutschland)\s*(?:row\s*|[-:]\s*)?|row\s*)?[aA]?\d{1,4}"
 _DAY = (r"\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?|\d{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}\.?(?:\s+\d{4})?|"
         r"[a-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?|today|yesterday|bugun|kecha|сегодня|вчера")
 RESULT_MSG = re.compile(rf"^\s*(?:(?P<ref1>{_REFW})\s*[-–—:,]?\s*(?P<res1>{_RW})|(?P<res2>{_RW})\s*[-–—:,]?\s*"
@@ -327,10 +332,10 @@ def letter_row(cfg, what):
 # "I applied", "applied 113", "applied to row 113", "topshirdim", "подал": short messages only
 APPLIED = re.compile(r"^\s*(?:i\s+(?:have\s+|just\s+|already\s+)?)?(?:applied|submitted|topshirdim|подала?)"
                      r"(?:\s+(?:to|for|it|this|row|the\s+row|one))*\s*"
-                     r"((?:(?:s(?:heet)?\s?[123]|norway|norge|germany|deutschland)\s*(?:row\s*|[-:]\s*)?)?[aA]?"
+                     r"((?:(?:s(?:heets?)?\s?[123]|norway|norge|germany|deutschland)\s*(?:row\s*|[-:]\s*)?)?[aA]?"
                      r"\d{1,4})?\s*[.!]*\s*$", re.I)
 # the row first: "norway 2 - applied", "sheet2 2 applied", "row 117: submitted"
-APPLIED_AFTER = re.compile(r"^\s*((?:(?:s(?:heet)?\s?[123]|norway|norge|germany|deutschland)\s*(?:row\s*|[-:]\s*)?|"
+APPLIED_AFTER = re.compile(r"^\s*((?:(?:s(?:heets?)?\s?[123]|norway|norge|germany|deutschland)\s*(?:row\s*|[-:]\s*)?|"
                            r"row\s*)?[aA]?\d{1,4})\s*[-–—:,]?\s*(?:i\s+)?(?:applied|submitted|topshirdim|подала?)"
                            r"\s*[.!]*\s*$", re.I)
 LAST_LETTER_DAYS = 14
@@ -860,7 +865,7 @@ def resolve(cfg, what):
         label = ref_label(cfg, ref)
         r = Sheet(cfg, ref[0]).rows(ref[1], ref[1])[0]
         if not r[0].strip():
-            raise RuntimeError(f"{label} of the sheet is empty")
+            raise InputProblem(f"{label.capitalize()} of the sheet is empty.")
         jm, nm, bm = re.search(r"jobbnorge\.no/\S*?/(\d{5,7})", r[4]), re.search(NAV_LINK, r[4]), re.search(BA_LINK, r[4])
         if bm:
             text, dl = ba_text(bm[1])
@@ -870,15 +875,17 @@ def resolve(cfg, what):
             return (r[0].strip(), r[1].strip(), j["text"], "", r[4].strip(), parse_deadline(r[3]) or j["deadline"],
                     r[6].strip())
         if not jm:
-            raise RuntimeError(f"{label} is not a Jobbnorge, NAV or Arbeitsagentur ad, so I cannot read it: paste "
-                               "the ad text after /letter")
+            site = "EURAXESS, which blocks automated reading" if "euraxess" in r[4].lower() else \
+                "not a Jobbnorge, NAV or Arbeitsagentur ad, so I cannot read it"
+            raise InputProblem(f"{label.capitalize()} ({_short(r[0], 60)}) is on {site}. Paste the full ad text after "
+                               "/letter and I'll write it.")
         text, aref = ad(jm[1])
         return (r[0].strip(), r[1].strip(), text, aref, r[4].strip(), parse_deadline(r[3]) or ad_deadline(text),
                 r[6].strip())
     if "euraxess" in w:
-        raise RuntimeError("EURAXESS blocks automated reading. Paste the full ad text after /norway letter")
-    raise RuntimeError("Give a sheet row (/norway letter 117, or s2-5 for Sheet2), a Jobbnorge or NAV link, or paste "
-                       "the ad text")
+        raise InputProblem("EURAXESS blocks automated reading. Paste the full ad text after /letter.")
+    raise InputProblem(f"I couldn't tell which position \"{_short(w, 40)}\" is. Write it like /letter 117 (Sheet1), "
+                       "/letter norway 3, /letter germany 5, a link, or paste the ad text.")
 
 
 PREP_SYS = (
@@ -1091,6 +1098,11 @@ def _background(tg, title, job):
                 job()
         except Exception as e:
             print("[phd]", repr(e)[:300])
+            if isinstance(e, InputProblem):               # about what was typed: one short line, private
+                from linda.channels.telegram.telegram import only
+                with restore(where), only("private"):
+                    tg.send_styled(title, icon="✍️", intro=str(e))
+                return
             print(f"[phd] {title} failed (no message sent):", repr(e)[:300])
             from linda import health
             health.record(getattr(tg, "agent", None) or _AGENT.get("a"), title, e)

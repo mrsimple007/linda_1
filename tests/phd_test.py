@@ -357,4 +357,10 @@ for msg, day in (("norway 3 interview 20.12", D(2026, 12, 20)), ("117 rejected o
     got = phd.parse_day(m["day"], today) if m["day"] else None
     assert got == day, (msg, got)
 assert phd.result_parts({}, RM.match("norway 3 interview"))[:2] == (("Norway", 3), "interview")
+assert R("Sheets1 233") == R("sheet 1 233") == R("s1 233") == ("Sheet1", 233) and R("sheets2 3") == ("Norway", 3)
+try:
+    phd.resolve({}, "something odd")
+    raise AssertionError("should refuse")
+except phd.InputProblem as e:                                                   # told to the user, not silenced
+    assert "/letter 117" in str(e)
 print("all phd tests passed")
