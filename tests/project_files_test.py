@@ -169,4 +169,43 @@ tg.chat_id = "1"
 assert routing.on_telegram_file(ag, tg, "z.md", "f7", "Open the project Uzbek Europe and save it to this")
 assert "routed" in (proj / "uzbek-europe.md").read_text()
 assert routing.on_telegram_button(ag, tg, "pf:u:nothing", 1, 2) == "Done before"
+# ---- 8. a plan TYPED in Projects (the user's real message): kept whole in the existing project, tasks offered
+QOGOZ = """Open a project:
+Qog'oz tarix Instagram reels:
+
+Content plan is like that:
+ 1 Ulugʻbek, yulduzlar hukmdori (Ulugʻbek) - Tue 5 January ✅ made
+ 2 Samarqand qogʻozi siri (Samarkand paper) - Thu 7 January ✅ made
+ 3 1518-yilgi raqs vabosi (the dancing plague) - Sat 9 January
+ 4 2100 yillik «kompyuter» (Antikythera mechanism) - Sun 10 January
+ 16 Yozsiz yil: 1816 (the year without a summer) - Sun 31 January"""
+assert PF.typed_plan(QOGOZ, "projects") and PF.typed_plan(QOGOZ, None)          # "project" on line 1: also privately
+progress = "• Prep reels 4 - Done 23.12\n• Video Ulugbek - done 22.12\n• Quizzer reels ✅ 21.12\n• Carousel made 20.12"
+assert not PF.typed_plan(progress, "projects")                                   # a progress update: the reader's
+assert not PF.typed_plan("Reel ideas\nBeruniy 21 January\nTunguska 30 January\nRoanoke 26 January", "ideas")
+assert PF.typed_plan("Reel ideas\nBeruniy 21 January\nTunguska 30 January\nRoanoke 26 January", "projects")
+assert not PF.typed_plan("Open a project: Qog'oz tarix", "projects")             # one line: the reader makes it
+assert not PF.typed_plan("/tasks\na\nb\nc", "projects")
+(proj / "qog-oz-tarix-instagram-reels.md").write_text("# Qog'oz tarix Instagram reels: progress log\n\nAbout.\n")
+REPLY.update(project="qog-oz-tarix-instagram-reels", guess=None, section="content_plan", title="Reels plan",
+             tasks=[{"title": "Raqs vabosi", "due": str(soon)}])
+tg = FakeTG({})
+assert PF.handle_text(ag, tg, QOGOZ)
+body = (proj / "qog-oz-tarix-instagram-reels.md").read_text()
+assert "## Content plan\n\n### Reels plan" in body and "Typed in Telegram" in body and "Yozsiz yil: 1816" in body
+assert not (proj / "qog-oz-tarix-instagram-reels").exists()                       # no file stored for typed text
+html, rows = tg.out[-1]
+assert html.startswith("📝 Your plan") and "1 dated items" in html and "new project" not in html
+PF.button(ag, tg, rows[-1][0][1], 1, 2)                                          # undo: the project file as it was
+assert (proj / "qog-oz-tarix-instagram-reels.md").read_text().endswith("About.\n")
+
+# ---- 9. the router sends it there (before the reader), and an unclear one asks, saying "Your plan"
+from linda.channels.telegram import understand  # noqa: E402
+understand.handle = lambda *a, **k: (_ for _ in ()).throw(AssertionError("the reader must not get a typed plan"))
+T._where.origin = ("-100", 77)
+tg = FakeTG({})
+tg.chat_id = "1"
+REPLY.update(project=None, guess="Qog'oz tarix", tasks=[])
+m = routing.route(ag, tg, QOGOZ)
+assert m.handled_by == "project_plan" and tg.out[-1][0].startswith("Your plan") and PF.ASK_PROJECT in tg.out[-1][0]
 print("all project file tests passed")

@@ -9,7 +9,10 @@
   4. one card: where it went, ↩️ Undo, and for a plan with open dated items: "Make N tasks?" (never without a yes).
 
 Project not clear: the file waits (PENDING_S) and Linda asks which project, with a button per project, a new one
-she guessed, or a reply with the name."""
+she guessed, or a reply with the name.
+
+A plan TYPED in the Projects topic (several lines, plan words or dated lines) takes the same path, without a file:
+before this the reader only made the project and the list itself was lost."""
 import datetime
 import io
 import json
@@ -26,6 +29,14 @@ PENDING_S = 600                    # a file waiting for "which project?"
 UNDO_S = 48 * 3600
 ASK_PROJECT = "Which project is this file for?"
 PROJECT_WORDS = re.compile(r"\b(project|loyiha\w*|проект\w*)\b", re.I)
+TYPED = "your message"
+DONE = re.compile(r"✅|\b(done|finished|made|tayyor|qildim|bajarildi|готово|сделал\w*)\b", re.I)
+PLAN_WORDS = re.compile(r"content[ -]?plan|kontent[ -]?(?:plan|reja)|контент[ -]?план|\bplan\s*:|\breja\s*:", re.I)
+# a line with a date: "Tue 5 January", "9-yanvar", "12 января", "05.01", "2027-01-05"
+DATED = re.compile(r"\b\d{1,2}[ -]?(?:-?yil\w*\s)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|yanvar|fevral|"
+                   r"aprel|iyun|iyul|avgust|sentabr|oktabr|noyabr|dekabr|январ|феврал|март|апрел|ма[йя]|июн|июл|"
+                   r"август|сентябр|октябр|ноябр|декабр)\w*|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+                   r"\w*\s+\d{1,2}\b|\b\d{1,2}\.\d{1,2}(?:\.\d{2,4})?\b|\b\d{4}-\d\d-\d\d\b", re.I)
 MIME = {".png": "image/png", ".webp": "image/webp"}
 
 ANALYZE = (
@@ -51,6 +62,21 @@ def wants(tg, name, caption=""):
     if pathlib.Path(name).suffix.lower() not in EXT:
         return False
     return written_in(tg) == "projects" or bool(PROJECT_WORDS.search(caption or ""))
+
+
+def typed_plan(text, here=None):
+    """A typed message that is a plan or notes for a project, to be kept whole: several lines, written in Projects
+    (or naming a project), with plan words or at least 3 dated lines. Progress updates ('• Prep reels 4 - Done') are
+    not: they go on to the reader."""
+    lines = [x for x in (text or "").splitlines() if x.strip()]
+    if len(lines) < 4 or text.lstrip().startswith("/"):
+        return False
+    if here != "projects" and not PROJECT_WORDS.search("\n".join(lines[:2])):
+        return False
+    if PLAN_WORDS.search(text):
+        return True
+    done = sum(1 for x in lines if DONE.search(x))
+    return sum(1 for x in lines if DATED.search(x)) >= 3 and done * 2 <= len(lines)   # mostly "done": progress
 
 
 # ---------------------------------------------------------------- reading
@@ -122,22 +148,26 @@ def analyze(agent, name, caption, text, llm=None) -> dict:
 
 # ---------------------------------------------------------------- saving
 def save(agent, project, name, data, text, section, title) -> dict:
-    """The file under data/projects/<stem>/files/ and its text in data/projects/<stem>.md. -> what undo() needs."""
+    """The file under data/projects/<stem>/files/ (data None: typed, no file) and its text in data/projects/<stem>.md.
+    -> what undo() needs."""
     from linda.skills import digest
     md = digest.project_file(agent, project)
     created = not md.exists()
     if created:
         digest.project_add(agent, project)
     before = md.read_text(encoding="utf-8")
-    files = md.parent / md.stem / "files"
-    files.mkdir(parents=True, exist_ok=True)
-    stamp, safe = datetime.date.today(), re.sub(r"[^\w.-]+", "_", name)[:120]
-    dest, n = files / f"{stamp}__{safe}", 2
-    while dest.exists():
-        dest, n = files / f"{stamp}__{n}__{safe}", n + 1
-    dest.write_bytes(data)
+    stamp, dest = datetime.date.today(), None
+    if data is not None:
+        files = md.parent / md.stem / "files"
+        files.mkdir(parents=True, exist_ok=True)
+        safe = re.sub(r"[^\w.-]+", "_", name)[:120]
+        dest, n = files / f"{stamp}__{safe}", 2
+        while dest.exists():
+            dest, n = files / f"{stamp}__{n}__{safe}", n + 1
+        dest.write_bytes(data)
     head = "## Content plan" if section == "content_plan" else "## Info"
-    entry = (f"### {title} ({stamp:%d.%m.%Y})\n\nFrom {name} (file: {md.stem}/files/{dest.name})\n\n"
+    source = f"From {name} (file: {md.stem}/files/{dest.name})" if dest else "Typed in Telegram"
+    entry = (f"### {title} ({stamp:%d.%m.%Y})\n\n{source}\n\n"
              + (text.strip() or "(no text could be read from this file)") + "\n")
     body = before.rstrip() + "\n"
     if f"\n{head}\n" not in "\n" + body:
@@ -147,16 +177,17 @@ def save(agent, project, name, data, text, section, title) -> dict:
     end = len(body) if nxt == -1 else nxt + 1
     body = body[:end].rstrip() + "\n\n" + entry + ("\n" + body[end:] if nxt != -1 else "")
     md.write_text(body, encoding="utf-8")
-    return {"md": str(md), "before": before, "file": str(dest), "created": created, "stem": md.stem}
+    return {"md": str(md), "before": before, "file": str(dest) if dest else "", "created": created, "stem": md.stem}
 
 
 def undo(saved) -> str:
-    md, f = pathlib.Path(saved["md"]), pathlib.Path(saved["file"])
-    f.unlink(missing_ok=True)
+    md = pathlib.Path(saved["md"])
+    if saved.get("file"):
+        pathlib.Path(saved["file"]).unlink(missing_ok=True)
     if saved["created"]:
         md.unlink(missing_ok=True)
         shutil.rmtree(md.parent / md.stem, ignore_errors=True)
-        return f"Removed the new project {saved['stem']} and the file."
+        return f"Removed the new project {saved['stem']}" + (" and the file." if saved.get("file") else ".")
     md.write_text(saved["before"], encoding="utf-8")
     return f"Removed it from {saved['stem']}."
 
@@ -169,7 +200,15 @@ def handle(agent, tg, name, file_id, caption=""):
         agent._pointer = None
         caption = f"{pend[0]}\n{caption}".strip()
     data = tg.download(file_id)
-    text = read_text(name, data)
+    return _process(agent, tg, name, data, read_text(name, data), caption)
+
+
+def handle_text(agent, tg, text):
+    """A plan typed in the Projects topic: kept whole in the project, like a file (no file stored)."""
+    return _process(agent, tg, TYPED, None, text.strip()[:MAX_TEXT], "")
+
+
+def _process(agent, tg, name, data, text, caption):
     a = analyze(agent, name, caption, text)
     print(f"[project file] {name} ({len(text)} chars) -> {a['project'] or '?'} / {a['section']}, "
           f"{len(a['tasks'])} tasks")
@@ -179,8 +218,9 @@ def handle(agent, tg, name, file_id, caption=""):
     for old in inbox.iterdir():                            # what was never answered
         if time.time() - old.stat().st_mtime > 86400:
             old.unlink(missing_ok=True)
-    (inbox / rid).write_bytes(data)
-    meta = {"name": name, "text": text, "a": a, "at": time.time(), "projects": projects(agent)[:8]}
+    (inbox / rid).write_bytes(data if data is not None else b"")   # typed: an empty marker
+    meta = {"name": name, "text": text, "a": a, "at": time.time(), "projects": projects(agent)[:8],
+            "typed": data is None}
     agent.store.set(f"pf:{rid}", json.dumps(meta))
     if a["project"]:
         return finish(agent, tg, rid, a["project"])
@@ -189,7 +229,8 @@ def handle(agent, tg, name, file_id, caption=""):
     rows = [[(p, f"pf:p:{rid}:{i}")] for i, p in enumerate(meta["projects"])]
     if a["guess"]:
         rows.append([(f"➕ New: {a['guess'][:40]}", f"pf:n:{rid}")])
-    tg.send_buttons(f"📎 <b>{esc(name)}</b>: {esc(a['title'])}\n\n{ASK_PROJECT} Tap one, or reply to this message "
+    what = "Your plan" if data is None else f"📎 <b>{esc(name)}</b>"
+    tg.send_buttons(f"{what}: {esc(a['title'])}\n\n{ASK_PROJECT} Tap one, or reply to this message "
                     "with the project's name (a new name starts a new project).", rows, here=True)
     return True
 
@@ -201,20 +242,21 @@ def finish(agent, tg, rid, project, chat_id=None, message_id=None):
     path = pathlib.Path(agent.data_dir) / "projects" / ".inbox" / rid
     meta = json.loads(raw) if raw and raw != "null" else None
     if not meta or not path.exists():
-        return _say(tg, chat_id, message_id, "This file was already handled.")
+        return _say(tg, chat_id, message_id, "This was already handled.")
     if "saved" not in meta and time.time() - meta["at"] > PENDING_S and message_id:
         path.unlink(missing_ok=True)
         agent.store.set(f"pf:{rid}", "null")
         return _say(tg, chat_id, message_id, "That file waited too long. Send it again, please.")
     a = meta["a"]
-    saved = save(agent, project, meta["name"], path.read_bytes(), meta["text"], a["section"], a["title"])
+    saved = save(agent, project, meta["name"], None if meta.get("typed") else path.read_bytes(), meta["text"],
+                 a["section"], a["title"])
     path.unlink(missing_ok=True)
     meta.update(saved=saved, at=time.time())
     agent.store.set(f"pf:{rid}", json.dumps(meta))
     if agent.store.get("pf:await") == rid:
         agent.store.set("pf:await", "")
     where = "Content plan" if a["section"] == "content_plan" else "Info"
-    html = (f"📎 <b>{esc(meta['name'])}</b> → <b>{esc(saved['stem'])}</b>"
+    html = (("📝 Your plan" if meta.get("typed") else f"📎 <b>{esc(meta['name'])}</b>") + f" → <b>{esc(saved['stem'])}</b>"
             + (" (new project)" if saved["created"] else "") + f", under {where}: {esc(a['title'])}\n"
             f"{len(meta['text'])} characters of text saved"
             + ("" if meta["text"] else " (none could be read: only the file is kept)") + ".")

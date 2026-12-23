@@ -311,6 +311,15 @@ def command_first(m):
     return True
 
 
+@handler(48)
+def project_plan(m):
+    """A plan typed in Projects (several lines, plan words or dates): kept whole in the project, like a file."""
+    from linda.skills import project_files
+    if m.fin_pending or m.command or not project_files.typed_plan(m.t, m.here):
+        return False
+    return bool(project_files.handle_text(m.agent, m.tg, m.t))
+
+
 @handler(50)
 def read_and_file(m):
     """A long message, or anything written in a filing topic (Ideas, Piano/Guitar, Tasks...): the one message path."""
