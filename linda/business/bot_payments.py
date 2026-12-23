@@ -158,6 +158,9 @@ def job(agent, today=None):
         if closing and tg is not None:                    # the month is over: one summary
             from linda.channels.telegram.telegram import esc, topic
             lines = [f"• <b>{esc(name)}</b>: {n} payments · {fmt(uzs)} UZS" for name, n, uzs in sums]
+            if len(sums) > 1:
+                lines.append(f"\n<b>All bots: {sum(n for _, n, _ in sums)} payments · "
+                             f"{fmt(sum(u for _, _, u in sums))} UZS</b>")
             with topic(tg, "finance"):
                 tg.send_styled(f"Bot payments · {_cal.month_name[m]} {y} (final)", [("", lines)], icon="💰",
                                footer="Written to my_finance. /payments undo takes it back")

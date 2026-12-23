@@ -226,6 +226,9 @@ def _payments(agent, tg, rest):
             what = ("added a new row" if c and c["new"] else f"row {c['row']}: {B.fmt(c['before'])} → {B.fmt(uzs)}"
                     if c else "already right in the sheet")
             lines.append(f"• <b>{esc(name)}</b>: {n} payments · {B.fmt(uzs)} UZS <i>({what})</i>")
+        if len(sums) > 1:                                 # all bots together
+            lines.append(f"\n<b>All bots: {sum(n for _, n, _ in sums)} payments · "
+                         f"{B.fmt(sum(u for _, _, u in sums))} UZS</b>")
         title = f"Bot payments · {calendar.month_name[ym[1]]} {ym[0]}"
         return tg.send_styled(title, [("", lines)], icon="💰", intro=Html("Updated in <b>my_finance</b>." if changes
                                                                          else "Nothing to change in my_finance."),
