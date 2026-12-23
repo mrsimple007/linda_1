@@ -382,7 +382,16 @@ def start_telegram(agent, tg):
 
     tg.set_commands(COMMANDS)
     tg.listen(lambda text: on_telegram_text(agent, tg, text), on_file=lambda name, fid, caption="": on_telegram_file(agent, tg, name, fid, caption),
-              on_voice=lambda fid, secs: on_telegram_voice(agent, tg, fid, secs))
+              on_voice=lambda fid, secs: on_telegram_voice(agent, tg, fid, secs),
+              on_button=lambda data, chat, mid: on_telegram_button(agent, tg, data, chat, mid))
+
+
+def on_telegram_button(agent, tg, data, chat_id, message_id):
+    """A button you pressed (only yours reach here). -> the short notice Telegram shows."""
+    if data.startswith("em:"):                              # application email: approve / draft / decline
+        from linda.skills import phd
+        return phd.email_button(agent, tg, data, chat_id, message_id)
+    return ""
 
 
 VOICE_MAX_S = 600                       # longer notes: say so instead of tying up the Mac

@@ -68,4 +68,14 @@ assert any("1 message(s) older than 12 hours" in (d or {}).get("text", "") for d
 
 # restart again with nothing new: nothing is handled twice
 assert run_bot() == []
+# ---- button presses: only yours reach the handler
+pressed = []
+queue += [{"update_id": 20, "callback_query": {"id": "c1", "from": {"id": 999}, "data": "em:a:1",
+                                                "message": {"chat": {"id": 111}, "message_id": 5}}},
+          {"update_id": 21, "callback_query": {"id": "c2", "from": {"id": 111}, "data": "em:d:2",
+                                                "message": {"chat": {"id": 111}, "message_id": 6}}}]
+tg = T.Telegram("tok", OWNER, topics_file=str(tmp / "telegram_topics.json"))
+tg.listen(lambda text: None, on_button=lambda data, chat, mid: pressed.append((data, chat, mid)) or "ok")
+time.sleep(0.6)
+assert pressed == [("em:d:2", 111, 6)], pressed                                 # the stranger's press is ignored
 print("all telegram backlog tests passed")

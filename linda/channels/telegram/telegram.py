@@ -575,7 +575,38 @@ class Telegram:
             t.start()
 
     # ---- incoming -------------------------------------------------------
-    def listen(self, on_text, on_file=None, on_voice=None):
+    # ---- buttons -----------------------------------------------------------
+    def send_buttons(self, html_text, buttons, chat_id=None):
+        """A message with inline buttons, in the private chat. buttons: [[(label, data), ...], ...] (data <= 64
+        bytes). -> message id or None."""
+        kb = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]}
+        try:
+            r = requests.post(self._url("sendMessage"), data={
+                "chat_id": chat_id or self.chat_id, "text": html_text[:4000], "parse_mode": "HTML",
+                "reply_markup": json.dumps(kb), "link_preview_options": json.dumps({"is_disabled": True})},
+                timeout=20).json()
+            return (r.get("result") or {}).get("message_id")
+        except Exception as e:
+            print("[telegram] buttons failed:", repr(e)[:120])
+            return None
+
+    def edit_message(self, chat_id, message_id, html_text):
+        """Replaces a message's text and removes its buttons (after Approve / Decline)."""
+        try:
+            requests.post(self._url("editMessageText"), data={
+                "chat_id": chat_id, "message_id": message_id, "text": html_text[:4000], "parse_mode": "HTML",
+                "link_preview_options": json.dumps({"is_disabled": True})}, timeout=20)
+        except Exception as e:
+            print("[telegram] edit failed:", repr(e)[:120])
+
+    def answer_button(self, callback_id, text=""):
+        try:
+            requests.post(self._url("answerCallbackQuery"), data={"callback_query_id": callback_id, "text": text[:190]},
+                          timeout=10)
+        except Exception:
+            pass
+
+    def listen(self, on_text, on_file=None, on_voice=None, on_button=None):
         """Long-poll in a daemon thread. Only messages from your own chat id get through: text (or a file's caption)
         to on_text(text); a document to on_file(name, file_id) first, if given (True = handled, caption ignored)."""
         state = os.path.join(os.path.dirname(self.topics_file), "telegram_offset.json") if self.topics_file else None
@@ -619,10 +650,22 @@ class Telegram:
             while True:
                 try:
                     r = requests.get(self._url("getUpdates"), params={
-                        "offset": self._offset, "timeout": 25, "allowed_updates": json.dumps(["message"])},
+                        "offset": self._offset, "timeout": 25, "allowed_updates": json.dumps(["message", "callback_query"])},
                         timeout=40).json()
                     for u in r.get("result") or []:
                         done(u["update_id"])                    # saved first: a message that crashes is not retried
+                        cb = u.get("callback_query")
+                        if cb:                                  # a button press: only yours counts
+                            if str((cb.get("from") or {}).get("id")) == str(self.chat_id) and on_button:
+                                msg = cb.get("message") or {}
+                                try:
+                                    reply = on_button(cb.get("data") or "", (msg.get("chat") or {}).get("id"),
+                                                      msg.get("message_id"))
+                                    self.answer_button(cb.get("id"), reply or "")
+                                except Exception as e:
+                                    print("[telegram] button handler failed:", repr(e)[:150])
+                                    self.answer_button(cb.get("id"), "That didn't work, see /status")
+                            continue
                         m = u.get("message") or {}
                         if m.get("date") and time.time() - m["date"] > BACKLOG_MAX_AGE:
                             old += 1                            # too old to act on now (a "+50000" from 2 days ago)

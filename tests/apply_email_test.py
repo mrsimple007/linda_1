@@ -82,5 +82,72 @@ class Box:
 box = Box()
 assert M.save_draft(msg, connect=lambda: box) == "[Gmail]/Chernoviki"
 assert box.appended == ('"[Gmail]/Chernoviki"', "\\Draft", "Application: LLM-operatør (REF-7)")
-assert not hasattr(M, "send") and "smtplib" not in open(M.__file__).read()      # it can not send at all
+
+# ---- the approval card: Approve sends ONE email and marks the row; draft / decline send nothing; expiry
+class Store(dict):
+    def get(self, k):
+        return dict.get(self, k)
+
+    def set(self, k, v):
+        self[k] = v
+
+
+class TG:
+    def __init__(self):
+        self.cards, self.edits = [], []
+
+    def send_buttons(self, text, buttons, chat_id=None):
+        self.cards.append((text, buttons))
+        return 1
+
+    def edit_message(self, chat_id, mid, text):
+        self.edits.append(text)
+
+
+ag.store = Store()
+sent, drafts, marks = [], [], []
+M.send = lambda msg, connect=None: sent.append(msg["To"])
+M.save_draft = lambda msg, connect=None: drafts.append(msg["Subject"]) or "[Gmail]/Drafts"
+
+
+class FakeSheet:
+    def __init__(self, cfg, tab=None):
+        self.tab = tab
+
+    def mark_applied(self, row, day=None):
+        marks.append((self.tab, row))
+        return "Applied - 23.12.2026", "LLM-operatør", ""
+
+
+phd.Sheet = FakeSheet
+tg = TG()
+assert phd.offer_email(ag, tg, "norway 3", ref=("Norway", 3))
+text, buttons = tg.cards[-1]
+assert "To: jobs@akva.no" in text and "Master's transcript" in text and "<blockquote>" in text
+datas = [d for row in buttons for _, d in row]
+assert [d.split(":")[1] for d in datas] == ["a", "s", "d"]
+pid = datas[0].split(":")[2]
+assert phd.email_button(ag, tg, f"em:a:{pid}", 1, 1) == "Sent"
+assert sent == ["jobs@akva.no"] and marks == [("Norway", 3)] and "✅ Sent to jobs@akva.no" in tg.edits[-1]
+assert phd.email_button(ag, tg, f"em:a:{pid}", 1, 1) == "Expired" and sent == ["jobs@akva.no"]   # never twice
+phd.offer_email(ag, tg, "norway 3")
+pid2 = tg.cards[-1][1][0][0][1].split(":")[2]
+assert phd.email_button(ag, tg, f"em:d:{pid2}", 1, 1) == "Declined" and len(sent) == 1
+phd.offer_email(ag, tg, "norway 3")
+pid3 = tg.cards[-1][1][0][0][1].split(":")[2]
+assert phd.email_button(ag, tg, f"em:s:{pid3}", 1, 1) == "Saved as draft" and drafts and len(sent) == 1
+phd.offer_email(ag, tg, "norway 3")
+pid4 = tg.cards[-1][1][0][0][1].split(":")[2]
+pkg = json.loads(ag.store[f"email:pending:{pid4}"])
+pkg["at"] -= 4 * 86400
+ag.store[f"email:pending:{pid4}"] = json.dumps(pkg)
+assert phd.email_button(ag, tg, f"em:a:{pid4}", 1, 1) == "Expired" and len(sent) == 1   # 3 days: expired
+# an ad that wants its online form: no card from /letter (only /email forces one, without Approve when no address)
+phd._llm = lambda agent, system, user, temp=0.1: json.dumps({"attach": [], "missing": [], "by_email": False,
+                                                             "subject": "x", "body": "Dear Sir/Madam,"})
+n = len(tg.cards)
+assert phd.offer_email(ag, tg, "norway 3") is False and len(tg.cards) == n
+phd.resolve = lambda cfg, what: ("LLM-operatør", "AKVA group", "Apply via the portal.", "", "https://x", None, "")
+assert phd.offer_email(ag, tg, "norway 3", force=True)
+assert [d.split(":")[1] for row in tg.cards[-1][1] for _, d in row] == ["s", "d"]            # no address: no Approve
 print("all apply email tests passed")

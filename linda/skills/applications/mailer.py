@@ -1,9 +1,10 @@
-"""/email norway 3: an application email as a DRAFT in your Gmail, ready to check and send yourself.
+"""Application emails: built from the ad, shown to you with Approve / Save as draft / Decline buttons, and sent from
+your Gmail ONLY after you press Approve (that one email, nothing else).
 
 Linda reads the ad, finds the address applications go to, lets the AI pick the documents the ad asks for from your
-stored ones (applications/documents.py), adds the motivation / cover letter (written first if there is none yet),
-writes a short email and saves it all in Gmail's Drafts over IMAP. Nothing is ever sent: the app password allows
-it, but Linda never does it. You open the draft, check it and press Send."""
+stored ones (applications/documents.py), adds the motivation / cover letter and writes a short email. The package
+waits (PENDING_DAYS) for your button; Approve sends it over Gmail SMTP with your app password (it shows in your Sent
+folder), Save as draft puts it in Gmail's Drafts, Decline drops it."""
 import datetime
 import email.message
 import imaplib
@@ -58,14 +59,17 @@ def latest_letter(cfg, title):
     return best
 
 
-def build(agent, what):
-    """-> dict with the email (EmailMessage), to, subject, attached, missing, by_email, letter (path)."""
+PENDING_DAYS = 3
+
+
+def build(agent, what, letter=None):
+    """-> dict with the email (EmailMessage), to, subject, body, files, attached, missing, by_email, title, link."""
     from linda.skills import phd
     from linda.skills.applications import documents
     cfg = agent.cfg
     what = phd._ai_what(agent, what)
     title, employer, text, ref, link, deadline, info = phd.resolve(cfg, what)
-    letter = latest_letter(cfg, title)
+    letter = letter or latest_letter(cfg, title)
     if letter is None:                                    # no letter yet: write it first
         letter = phd.write_letter(agent, what)["path"]
     stored = documents.listing(cfg)
@@ -76,21 +80,70 @@ def build(agent, what):
     obj = phd._json(raw) or {}
     to = recipients(text)
     attach = [letter] + [p for k in obj.get("attach") or [] if k in stored for p in stored[k]]
+    subject = str(obj.get("subject") or f"Application: {title}" + (f" ({ref})" if ref else ""))[:180]
+    body = phd.tidy(str(obj.get("body") or "")) or (f"Dear Sir/Madam,\n\nPlease find attached my application for "
+                                                   f"{title}.\n\nYours faithfully,\nMuslimbek Abdurahimov")
+    files = [str(p) for p in attach]
+    msg = compose(to[0] if to else "", subject, body, files)
+    return {"email": msg, "to": to, "subject": subject, "body": body, "files": files,
+            "attached": [p.name.split("__", 1)[-1] for p in attach],
+            "missing": [str(x) for x in obj.get("missing") or []][:8], "by_email": obj.get("by_email") is not False,
+            "title": title, "link": link}
+
+
+def compose(to, subject, body, files):
+    """The email itself (from your Gmail address)."""
     msg = email.message.EmailMessage()
     msg["From"] = os.getenv("GMAIL_ADDRESS", "")
     if to:
-        msg["To"] = to[0]
-    msg["Subject"] = str(obj.get("subject") or f"Application: {title}" + (f" ({ref})" if ref else ""))[:180]
-    msg.set_content(phd.tidy(str(obj.get("body") or "")) or f"Dear Sir/Madam,\n\nPlease find attached my application "
-                    f"for {title}.\n\nYours faithfully,\nMuslimbek Abdurahimov")
-    for p in attach:
+        msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(body)
+    for f in files:
+        p = pathlib.Path(f)
         ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         main, sub = ctype.split("/", 1)
-        name = p.name.split("__", 1)[-1]
-        msg.add_attachment(p.read_bytes(), maintype=main, subtype=sub, filename=name)
-    return {"email": msg, "to": to, "subject": msg["Subject"], "attached": [p.name.split("__", 1)[-1] for p in attach],
-            "missing": [str(x) for x in obj.get("missing") or []][:8], "by_email": obj.get("by_email") is not False,
-            "title": title, "link": link}
+        msg.add_attachment(p.read_bytes(), maintype=main, subtype=sub, filename=p.name.split("__", 1)[-1])
+    return msg
+
+
+# ------------------------------------------------------------------ waiting for your button
+def save_pending(store, r, ref=None):
+    """Keeps the package until you press a button. -> short id (fits Telegram's 64-byte button data)."""
+    pid = format(int(time.time() * 1000) % 0xFFFFFFFF, "x")
+    store.set(f"email:pending:{pid}", json.dumps({
+        "to": r["to"][0] if r["to"] else "", "subject": r["subject"], "body": r["body"], "files": r["files"],
+        "ref": list(ref) if ref else None, "title": r["title"], "at": time.time()}))
+    return pid
+
+
+def load_pending(store, pid):
+    raw = store.get(f"email:pending:{pid}")
+    if not raw or raw == "null":
+        return None
+    pkg = json.loads(raw)
+    if time.time() - pkg.get("at", 0) > PENDING_DAYS * 86400:
+        return None
+    return pkg
+
+
+def drop_pending(store, pid):
+    store.set(f"email:pending:{pid}", "null")
+
+
+def send(msg, connect=None):
+    """Sends ONE email from your Gmail (only called after you press Approve). Gmail keeps it in Sent."""
+    import smtplib
+    box = connect() if connect else smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60)
+    try:
+        if not connect:
+            box.login(os.getenv("GMAIL_ADDRESS"), os.getenv("GMAIL_APP_PASSWORD"))
+        box.send_message(msg)
+    finally:
+        try:
+            box.quit()
+        except Exception:
+            pass
 
 
 def drafts_folder(box):

@@ -969,27 +969,81 @@ def send_prep(agent, tg, ref):
     return _background(tg, "Interview prep", job)
 
 
-def send_email_draft(agent, tg, what):
-    """Background job: build the application email and save it as a Gmail draft (never sent)."""
-    from linda.skills import inbox
+def offer_email(agent, tg, what, letter=None, ref=None, force=False):
+    """Builds the application email and sends you the approval card (Approve & send / Save as draft / Decline).
+    Only when the ad asks for applications by email and has an address, unless force (/email). -> True if offered."""
+    from linda.channels.telegram.telegram import esc
     from linda.skills.applications import mailer
+    r = mailer.build(agent, what, letter)
+    if not force and not (r["by_email"] and r["to"]):
+        print(f"[phd] no email application for {r['title'][:60]} (by_email={r['by_email']}, to={r['to'][:1]})")
+        return False
+    pid = mailer.save_pending(agent.store, r, ref)
+    lines = [f"📧 <b>Application email</b> · {esc(_short(r['title'], 80))}",
+             f"To: {esc(r['to'][0]) if r['to'] else '<b>no address in the ad</b> (Save as draft and add it in Gmail)'}",
+             f"Subject: {esc(r['subject'])}", f"<blockquote>{esc(r['body'])}</blockquote>",
+             "📎 " + esc(", ".join(r["attached"]))]
+    if len(r["to"]) > 1:
+        lines.append("Other addresses in the ad: " + esc(", ".join(r["to"][1:4])))
+    if r["missing"]:
+        lines.append("⚠️ The ad also asks for: " + esc("; ".join(r["missing"])) + " (send them to me as files)")
+    if not r["by_email"]:
+        lines.append(f"⚠️ The ad seems to want its online form: {esc(r['link'])}")
+    buttons = [[("✅ Approve & send", f"em:a:{pid}")]] if r["to"] else []
+    buttons.append([("📝 Save as draft", f"em:s:{pid}"), ("❌ Decline", f"em:d:{pid}")])
+    tg.send_buttons("\n".join(lines), buttons)
+    return True
+
+
+def email_button(agent, tg, data, chat_id, message_id):
+    """Approve / draft / decline pressed on an approval card. -> the short notice Telegram shows."""
+    from linda.channels.telegram.telegram import esc
+    from linda.skills.applications import mailer
+    try:
+        _, act, pid = data.split(":", 2)
+    except ValueError:
+        return ""
+    pkg = mailer.load_pending(agent.store, pid)
+    if pkg is None:
+        tg.edit_message(chat_id, message_id, "This application email expired or was already handled: nothing sent. "
+                                             "Write /letter again for a new one.")
+        return "Expired"
+    head = f"📧 <b>{esc(_short(pkg['title'], 80))}</b>\n"
+    if act == "d":
+        mailer.drop_pending(agent.store, pid)
+        tg.edit_message(chat_id, message_id, head + "❌ Declined: nothing was sent.")
+        return "Declined"
+    msg = mailer.compose(pkg["to"], pkg["subject"], pkg["body"], pkg["files"])
+    if act == "s":
+        folder = mailer.save_draft(msg)
+        mailer.drop_pending(agent.store, pid)
+        tg.edit_message(chat_id, message_id, head + f"📝 Saved in Gmail ({esc(folder)}). Nothing was sent.")
+        return "Saved as draft"
+    if act != "a" or not pkg["to"]:
+        return ""
+    mailer.send(msg)                                      # the ONE place an email leaves: after your Approve
+    mailer.drop_pending(agent.store, pid)
+    marked = ""
+    if pkg.get("ref"):
+        try:
+            status, _, old = Sheet(agent.cfg, pkg["ref"][0]).mark_applied(pkg["ref"][1])
+            marked = f"\n{ref_label(agent.cfg, tuple(pkg['ref'])).capitalize()} marked <b>{esc(status if status != 'already' else old)}</b>."
+        except Exception as e:
+            print("[phd] mark after sending:", repr(e)[:150])
+    tg.edit_message(chat_id, message_id, head + f"✅ Sent to {esc(pkg['to'])} at {datetime.datetime.now():%H:%M} "
+                                                f"from your Gmail (it is in Sent).{marked}")
+    print(f"[phd] application email sent to {pkg['to']} ({pkg['title'][:60]})")
+    return "Sent"
+
+
+def send_email_draft(agent, tg, what):
+    """/email: the approval card for any row (even when the ad has no address: then only draft / decline)."""
+    from linda.skills import inbox
     if not inbox.configured():
         raise InputProblem("Gmail is not set up (GMAIL_ADDRESS and GMAIL_APP_PASSWORD in .env).")
 
     def job():
-        from linda.channels.telegram.telegram import esc
-        r = mailer.build(agent, what)
-        folder = mailer.save_draft(r["email"])
-        lines = [f"To: {esc(r['to'][0]) if r['to'] else '<b>no address in the ad</b>: add it in Gmail'}",
-                 f"Subject: {esc(r['subject'])}", "Attached: " + esc(", ".join(r["attached"]))]
-        if len(r["to"]) > 1:
-            lines.append("Other addresses in the ad: " + esc(", ".join(r["to"][1:4])))
-        if r["missing"]:
-            lines.append("⚠️ The ad also asks for: " + esc("; ".join(r["missing"])))
-        if not r["by_email"]:
-            lines.append(f"⚠️ The ad seems to want its online form, not email: {esc(r['link'])}")
-        tg.send_styled("Application email", [("", lines)], icon="📧",
-                       intro=f"Draft saved in your Gmail ({esc(folder)}). Open it, check it, and press Send yourself.")
+        offer_email(agent, tg, what, ref=letter_row(agent.cfg, _ai_what(agent, what)), force=True)
     return _background(tg, "Application email", job)
 
 
@@ -1108,8 +1162,9 @@ HELP = ("🔎 /norway find: new PhD positions and ML/AI jobs in Norway (Jobbnorg
         "🎉 /result norway 2 interview 20.12: what came back (interview, rejected, offer, task) and the day the email "
         "came (today when left out), or just \"norway 2 interview 20.12\". An interview also brings a prep sheet\n"
         "🎯 /prep norway 2: an interview prep sheet (pitch, likely questions with your answers, topics, your questions)\n"
-        "📧 /email norway 2: the application email as a Gmail draft, with the letter and the documents the ad asks for "
-        "(send your CV, diplomas, transcripts as files first; /docs lists them). You press Send")
+        "📧 /letter for an ad that wants applications by email also brings the email (letter + the documents the ad "
+        "asks for) with ✅ Approve & send / 📝 Draft / ❌ Decline. Approve sends it from your Gmail and marks the row "
+        "applied. /email norway 2 does it for any row. Send your CV, diplomas, transcripts as files first (/docs)")
 
 
 def _short(text, n=90):
@@ -1253,6 +1308,12 @@ def _command(agent, tg, rest, region="norway"):
             remember_letter(getattr(agent, "store", None), row)
             tg.send_file(str(r["path"]), caption=letter_caption(r))   # only the .docx: the checks go to the log
             print("[phd] letter checks:", "; ".join(r["mismatch"] + r["check"])[:1500])
+            from linda.skills import inbox
+            if inbox.configured():                        # the ad wants an email: the approval card follows
+                try:
+                    offer_email(agent, tg, what, r["path"], row)
+                except Exception as e:
+                    print("[phd] email offer:", repr(e)[:150])
         return _background(tg, "Motivation letter", job)
     if sub == "email":                                    # /email norway 3: an application email as a Gmail draft
         what = rest[len(words[0]):].strip()
