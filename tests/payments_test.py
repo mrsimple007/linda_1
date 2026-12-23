@@ -106,6 +106,10 @@ class Store(dict):
 
 
 ag.finance, ag.store = Fin(), Store()
+snapshot = [list(r) for r in api.rows]
+dry = B.update_sheet(ag, 2026, 12, sums, dry=True)
+assert api.rows == snapshot and "payments:last" not in ag.store                 # check only: nothing written
+assert [c["after"] for c in dry] == [2762500, 4580880]
 ch = B.update_sheet(ag, 2026, 12, sums)
 assert ch == [{"name": "Simple Quizzer - payment", "row": 5, "before": None, "after": 2762500, "new": True},
               {"name": "Simple Slides - payment", "row": 3, "before": 4226000, "after": 4580880, "new": False}], ch

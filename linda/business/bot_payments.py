@@ -80,9 +80,10 @@ def row_name(bot_name):
     return f"{bot_name} - payment"
 
 
-def update_sheet(agent, year, month, sums, sheet=None):
+def update_sheet(agent, year, month, sums, sheet=None, dry=False):
     """Sets each bot's '<name> - payment' Income row of the month to its total (adds the row when missing).
-    -> list of {"name", "row", "before", "after", "new"} for what changed (rows already right are left alone)."""
+    dry=True only compares: nothing is written. -> list of {"name", "row", "before", "after", "new"} for what changed
+    (or would change); rows already right are left alone."""
     from linda.business.finance import Slot, Tx, a1
     fin = agent.finance
     sheet = sheet or fin._adapter(SHEET)
@@ -97,14 +98,16 @@ def update_sheet(agent, year, month, sums, sheet=None):
             before = int(hit["amount"] or 0)
             if before == uzs:
                 continue
-            sheet.api.update(sheet.id, [{"range": a1(sheet.tab, f"C{hit['row']}"), "values": [[uzs]]}])
+            if not dry:
+                sheet.api.update(sheet.id, [{"range": a1(sheet.tab, f"C{hit['row']}"), "values": [[uzs]]}])
             changes.append({"name": want, "row": hit["row"], "before": before, "after": uzs, "new": False})
         elif uzs:
             last = sheet._last_row(sheet.api.get(sheet.id, a1(sheet.tab, "A:D")))
             slot = Slot(row=last + 1, copy_from=last if last > sheet.header_rows else None)
-            sheet.write(Tx(sheet=SHEET, type="income", amount=uzs, description=want, date=last_day), slot)
+            if not dry:
+                sheet.write(Tx(sheet=SHEET, type="income", amount=uzs, description=want, date=last_day), slot)
             changes.append({"name": want, "row": slot.row, "before": None, "after": uzs, "new": True})
-    if changes:
+    if changes and not dry:
         agent.store.set("payments:last", json.dumps({"changes": changes, "month": [year, month]}))
         try:
             fin.sync()                                    # the database mirror of the sheets follows

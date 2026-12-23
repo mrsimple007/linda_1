@@ -214,25 +214,33 @@ def _payments(agent, tg, rest):
             return tg.send_styled("Bot payments", icon="💰", intro="Finance is not set up.")
         if rest.strip().lower() == "undo":
             return tg.send_styled("Bot payments", icon="↩️", intro=B.undo(agent))
+        dry = bool(re.match(r"\s*(check|show|look|tekshir|проверь)\b", rest, re.I))   # /payments check: read only
+        if dry:
+            rest = re.sub(r"^\s*\S+\s*", "", rest)
         ym = B.month_of(rest)
         if ym is None:
             return tg.send_styled("Bot payments", icon="💰", intro="Which month? /payments, /payments november, "
                                                                   "/payments last month")
         sums = B.totals(agent, *ym)
-        changes = {c["name"]: c for c in B.update_sheet(agent, *ym, sums)}
+        changes = {c["name"]: c for c in B.update_sheet(agent, *ym, sums, dry=dry)}
         lines = []
         for name, n, uzs in sums:
             c = changes.get(B.row_name(name))
-            what = ("added a new row" if c and c["new"] else f"row {c['row']}: {B.fmt(c['before'])} → {B.fmt(uzs)}"
-                    if c else "already right in the sheet")
+            what = (("would add a new row" if dry else "added a new row") if c and c["new"] else
+                    f"row {c['row']}: {B.fmt(c['before'])} → {B.fmt(uzs)}" if c else "already right in the sheet")
             lines.append(f"• <b>{esc(name)}</b>: {n} payments · {B.fmt(uzs)} UZS <i>({what})</i>")
         if len(sums) > 1:                                 # all bots together
             lines.append(f"\n<b>All bots: {sum(n for _, n, _ in sums)} payments · "
                          f"{B.fmt(sum(u for _, _, u in sums))} UZS</b>")
         title = f"Bot payments · {calendar.month_name[ym[1]]} {ym[0]}"
-        return tg.send_styled(title, [("", lines)], icon="💰", intro=Html("Updated in <b>my_finance</b>." if changes
-                                                                         else "Nothing to change in my_finance."),
-                              footer="/payments undo puts the old numbers back" if changes else "")
+        if dry:
+            intro = ("Check only: nothing was written. The sheet differs:" if changes else
+                     "Check only: the sheet already matches the bots.")
+            foot = f"/payments {calendar.month_name[ym[1]].lower()} writes it" if changes else ""
+        else:
+            intro = "Updated in <b>my_finance</b>." if changes else "Nothing to change in my_finance."
+            foot = "/payments undo puts the old numbers back" if changes else ""
+        return tg.send_styled(title, [("", lines)], icon="🔍" if dry else "💰", intro=Html(intro), footer=foot)
 
 
 def _inbox(agent, tg, rest):
