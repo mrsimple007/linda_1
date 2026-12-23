@@ -108,24 +108,8 @@ def memory_file(agent, which):
 
 
 def _headings(agent, which):
-    """Active entries of notes/root_goals.md or root_ideas.md: '### Title' (or '## 3. Piano') with an active
-    Status line under it."""
-    import pathlib
-    f = memory_file(agent, which)
-    try:
-        text = f.read_text(encoding="utf-8")
-    except OSError:
-        return []
-    out, head = [], None
-    for line in text.splitlines():
-        m = re.match(r"^#{2,3}\s+(?:\d+\.\s*)?(.+?)\s*$", line)
-        if m:
-            head = m[1]
-            continue
-        if head and ACTIVE.search(line):
-            out.append(head)
-            head = None
-    return list(dict.fromkeys(out))
+    """Titles of the active entries of ideas.md / goals.md (from the index)."""
+    return [t for t, _, _ in _entries(agent, which)]
 
 
 def _pick(items, today):
@@ -414,11 +398,10 @@ def nudge_candidates(agent, today=None):
     for which, kind in (("ideas", "idea"), ("goals", "goal")):
         for title, added, status in _entries(agent, which):
             out.append((f"{which}:{title.lower()}", kind, title, added, f"status {status}"))
-    folder = pathlib.Path(agent.cfg.get("data_dir", "data")).expanduser() / "projects"
-    for f in sorted(folder.glob("*.md")) if folder.is_dir() else []:
-        for m in re.finditer(r"^- \[ \] (.+?)(?: \((\d\d)\.(\d\d)\.(\d{4})\))?\s*$", f.read_text(encoding="utf-8"), re.M):
-            d = datetime.date(int(m[4]), int(m[3]), int(m[2])) if m[2] else None
-            out.append((f"pidea:{f.stem}:{m[1][:60].lower()}", f"idea for {f.stem}", m[1], d, "not done yet"))
+    from linda.memory import index
+    for r in index.items(agent, "project_idea", active=True):
+        out.append((f"pidea:{r['project']}:{r['title'][:60].lower()}", f"idea for {r['project']}", r["title"],
+                    index.added_date(r), "not done yet"))
     try:
         for r in agent.store.q("SELECT id, title, status, added FROM songs WHERE status IN ('learning','polishing')"):
             d = datetime.date.fromtimestamp(r[3]) if r[3] else None
@@ -453,21 +436,10 @@ def nudge_candidates(agent, today=None):
 
 
 def _entries(agent, which):
-    """(title, Added date or None, status) of the active entries in notes/root_<which>.md."""
-    f = memory_file(agent, which)
-    try:
-        text = f.read_text(encoding="utf-8")
-    except OSError:
-        return []
-    out = []
-    for block in re.split(r"(?m)^(?=#{2,3}\s)", text):
-        m = re.match(r"#{2,3}\s+(?:\d+\.\s*)?(.+?)\s*$", block.splitlines()[0]) if block.strip() else None
-        st = ACTIVE.search(block)
-        if not m or not st:
-            continue
-        a = re.search(r"Added:\**\s*(\d{4}-\d\d-\d\d)", block)
-        out.append((m[1], datetime.date.fromisoformat(a[1]) if a else None, st[1]))
-    return out
+    """(title, Added date or None, status) of the active entries of ideas.md / goals.md, from the index
+    (linda/memory/index.py: one parser for every reader)."""
+    from linda.memory import index
+    return [(r["title"], index.added_date(r), r["status"]) for r in index.items(agent, which.rstrip("s"), active=True)]
 
 
 def pick_nudge(agent, today=None, rng=None):

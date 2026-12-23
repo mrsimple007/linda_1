@@ -143,14 +143,10 @@ def _pieces(text, n=3500):
     return out + ([cur] if cur else [])
 
 
-def _open_ideas(path):
-    """'- [ ] idea (22.12.2026)' lines of a project file -> idea texts (done ones are left out)."""
-    import re as _re
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return []
-    return [_re.sub(r"\s*\(\d\d\.\d\d\.\d{4}\)\s*$", "", m) for m in _re.findall(r"(?m)^- \[ \] (.+?)\s*$", text)]
+def _open_ideas(agent, project):
+    """Open product ideas of one project, from the index."""
+    from linda.memory import index
+    return [r["title"] for r in index.items(agent, "project_idea", active=True, project=project)]
 
 
 def _project_files(agent):
@@ -160,14 +156,14 @@ def _project_files(agent):
 
 
 def _ideas_list(agent, tg):
-    """/ideas: your ideas (active ones in the ideas file) and the open ideas of each product."""
+    """/ideas: your ideas (active ones in ideas.md) and the open ideas of each product."""
     from linda.skills import proactive
     sections = []
     own = proactive._entries(agent, "ideas")
     if own:
-        sections.append(("💡 Your ideas", [f"• {esc(t)} <i>({esc(st)})</i>" for t, _, st in own[:20]]))
+        sections.append(("💡 Your ideas", [f"• {esc(t)} <i>({esc(st or 'open')})</i>" for t, _, st in own[:20]]))
     for p in _project_files(agent):
-        ideas = _open_ideas(p)
+        ideas = _open_ideas(agent, p.stem)
         if ideas:
             sections.append((f"🚀 {p.stem} ({len(ideas)} open)", [f"• {esc(x[:120])}" for x in ideas[:8]]
                              + ([f"<i>…and {len(ideas) - 8} more</i>"] if len(ideas) > 8 else [])))
@@ -176,70 +172,36 @@ def _ideas_list(agent, tg):
 
 
 def _goals_list(agent, tg):
-    """/goals: the active goals of your goals file, and the open ones Linda added."""
-    import re as _re
-    from linda.skills import proactive
-    goals = [f"• {esc(t)} <i>({esc(st)})</i>" for t, _, st in proactive._entries(agent, "goals")]
-    f = proactive.memory_file(agent, "goals")
-    try:
-        added = _re.findall(r"(?m)^- \[ \] (.+?)\s*$", f.read_text(encoding="utf-8").split("## Added by Linda", 1)[1])
-    except (OSError, IndexError):
-        added = []
-    sections = [("🎯 Goals", goals)] if goals else []
-    if added:
-        sections.append(("Added by you through Linda", [f"• {esc(x)}" for x in added]))
+    """/goals: the active goals of goals.md: the big ones (with a status) and the checklist ones."""
+    from linda.memory import index
+    rows = index.items(agent, "goal", active=True)
+    big = [f"• {esc(r['title'])} <i>({esc(r['status'])}" + (f", priority {r['priority']}" if r["priority"] else "")
+           + ")</i>" for r in rows if r["status"] != "open"]
+    small = [f"• {esc(r['title'])}" for r in rows if r["status"] == "open"]
+    sections = ([("🎯 Goals", big)] if big else []) + ([("Smaller goals", small)] if small else [])
     return tg.send_styled("Goals", sections, icon="🎯", intro="" if sections else "No goals saved yet.",
                           footer="Add one with /goal …")
 
 
 def _projects_list(agent, tg):
-    """/projects: every project, its open tasks, open ideas and last progress."""
+    """/projects: every project, its open tasks, open ideas and last progress (from the index)."""
     import re as _re
+    from linda.memory import index
     open_tasks = agent.store.open_tasks()
     lines = []
     for p in _project_files(agent):
-        text = p.read_text(encoding="utf-8")
-        last = (_re.findall(r"(?m)^- (\d{4}-\d\d-\d\d) ·", text) or [""])[-1]
+        progress = index.items(agent, "progress", project=p.stem)
+        last = max((r["added"] for r in progress if r["added"]), default="")
+        ideas = _open_ideas(agent, p.stem)
         key = lambda x: _re.sub(r"[^a-z]|bot$", "", _re.sub(r"[^a-z]", "", str(x).lower()))   # "simple quizzer bot"
         tasks = sum(1 for r in open_tasks if r[4] and key(r[4]) and key(r[4]) == key(p.stem))
-        parts = [f"{tasks} open task{'s' * (tasks != 1)}" if tasks else "", f"{len(_open_ideas(p))} open idea{'s' * (len(_open_ideas(p)) != 1)}"
-                 if _open_ideas(p) else "", f"last progress {last}" if last else ""]
+        parts = [f"{tasks} open task{'s' * (tasks != 1)}" if tasks else "",
+                 f"{len(ideas)} open idea{'s' * (len(ideas) != 1)}" if ideas else "",
+                 f"last progress {last}" if last else ""]
         lines.append(f"• <b>{esc(p.stem)}</b>" + (": " + ", ".join(x for x in parts if x) if any(parts) else ""))
     return tg.send_styled("Projects", [("", lines)] if lines else [], icon="🚀",
                           intro="" if lines else "No projects yet.", footer="Add one in the Projects topic: "
                                                                             "\"add LingoMatch to projects\"")
-
-
-def _inbox(agent, tg, rest):
-    """/inbox: read new application emails now; /inbox undo: take back the last change made from an email."""
-    import threading
-    from linda.skills import inbox
-    from linda.channels.telegram.telegram import only, restore, snapshot, topic
-    if rest.strip().lower() == "undo":
-        with topic(tg, "phd"):
-            return tg.send_styled("From your email", icon="↩️", intro=inbox.undo(agent))
-    if not inbox.configured():
-        with only("private"):
-            return tg.send_styled("Inbox", icon="📬", intro="Not set up yet. Add GMAIL_ADDRESS and GMAIL_APP_PASSWORD "
-                                  "to Linda's .env (Google Account → Security → 2-Step Verification → App passwords), "
-                                  "then restart me.")
-    where = snapshot()
-
-    def run():
-        with restore(where):
-            try:
-                n = inbox.check(agent, tg)
-            except Exception as e:
-                print("[inbox]", repr(e)[:200])
-                from linda import health
-                health.record(agent, "inbox", e)
-                with only("private"):
-                    tg.send_styled("Inbox", icon="📬", intro=f"I couldn't read the mailbox: {str(e)[:150]}")
-                return
-            if not n:
-                with only("private"):
-                    tg.send_styled("Inbox", icon="📬", intro="No new replies about your applications.")
-    threading.Thread(target=run, daemon=True).start()
 
 
 def _notes_command(agent, tg, rest):
