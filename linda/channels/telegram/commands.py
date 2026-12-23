@@ -313,7 +313,7 @@ CMD_TOPIC = {"norway": "phd", "phd": "phd", "germany": "phd", "letter": "phd", "
              "birthdays": "tasks", "review": "general", "goal": "goals", "goals": "goals", "idea": "ideas", "ideas": "ideas",
              "projects": "projects", "note": "notes",
              "notes": "notes", "memory": "notes", "journal": "notes", "profile": "notes", "summary": "finance",
-             "stats": "projects", "payments": "finance", "client": "clients", "clients": "clients", "client_undo": "clients",
+             "stats": "projects", "payments": "finance", "business": "finance", "client": "clients", "clients": "clients", "client_undo": "clients",
              "followups": "clients", "chess": "chess", "puzzle": "chess", "songs": "music"}
 
 
@@ -418,6 +418,17 @@ def _command_in_topic(agent, tg, cmd, rest):
                                   footer="Plain words work too: \"norway 3 applied\", \"+50000 salary\", a voice note…")
     if cmd == "payments":
         return _payments(agent, tg, rest)
+    if cmd == "business":                                  # /business [month]: revenue, costs, profit
+        from linda.business import bot_payments, business_report
+        from linda.channels.telegram.telegram import topic
+        with topic(tg, "finance"):
+            if getattr(agent, "finance", None) is None:
+                return tg.send_styled("Business", icon="📊", intro="Finance is not set up.")
+            ym = bot_payments.month_of(rest)
+            if ym is None:
+                return tg.send_styled("Business", icon="📊", intro="Which month? /business, /business november")
+            title, sections, foot = business_report.card(agent, *ym)
+            return tg.send_styled(title, sections, icon="📊", footer=foot)
     if cmd == "inbox":
         return _inbox(agent, tg, rest)
     if cmd == "status":

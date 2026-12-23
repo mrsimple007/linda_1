@@ -93,7 +93,7 @@ now = datetime.datetime.combine(today, datetime.time(18, 45))
 ids = [j["id"] for j in due_jobs(jobs, S2(), now)]
 print("  due at 18:45 ->", ids)
 # morning disabled, evening not yet; the 03:00 backup is due all day (grace 21 h); the weekly searches only on Monday
-want = ["birthdays", "practice", "backup"] + (["find_norway"] if today.weekday() == 0 else [])
+want = ["birthdays", "practice", "backup", "business_report"] + (["find_norway"] if today.weekday() == 0 else [])
 assert ids == want, ids
 
 print("== semantic search (fake embeddings)")
@@ -147,6 +147,7 @@ assert c["goals"]["driving_test_date"] == "2027-01-10" and c["goals"]["instrumen
 assert [(j["id"], j["action"]) for j in c["schedule"]] == [("morning", "morning_briefing"), ("birthdays", "birthdays"),
                                                            ("practice", "practice_reminder"), ("evening", "evening_checkin"),
                                                            ("backup", "backup"), ("payments", "payments"),
+                                                           ("business_report", "business_report"),
                                                            ("practice_week", "practice_week"), ("whats_new", "whats_new"),
                                                            ("find_norway", "find_norway"),
                                                            ("find_germany", "find_germany")]   # always added

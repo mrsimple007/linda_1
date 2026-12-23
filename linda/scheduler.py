@@ -8,7 +8,8 @@ JOB_ACTIONS = {"morning": "morning_briefing", "practice": "practice_reminder",
                "client_followups": "client_followups", "weekly_review": "weekly_review",
                "chess_coach": "chess_coach", "backup": "backup", "nudge": "nudge",
                "find_norway": "find_norway", "find_germany": "find_germany", "payments": "payments",
-               "whats_new": "whats_new", "practice_week": "practice_week"}
+               "whats_new": "whats_new", "practice_week": "practice_week",
+               "business_report": "business_report"}
 RETRY = ("telegram_morning", "backup")   # + PROACTIVE: failures are retried on the next pass (30 s)
 PROACTIVE = {"reminders": "send_reminders", "client_followups": "send_followups", "weekly_review": "send_weekly_review",
              "nudge": "send_nudge", "practice_week": "send_practice_week"}
@@ -31,7 +32,7 @@ def due_jobs(jobs, store, now):
         yield j
 
 
-JOB_TOPIC = {"practice_week": "music", "payments": "finance", "reminders": "tasks", "nudge": "reminders", "birthdays": "tasks", "evening_checkin": "tasks",
+JOB_TOPIC = {"business_report": "finance", "practice_week": "music", "payments": "finance", "reminders": "tasks", "nudge": "reminders", "birthdays": "tasks", "evening_checkin": "tasks",
              "weekly_review": "general", "practice_reminder": "music", "client_followups": "clients",
              "chess_coach": "chess"}            # the rest (morning message, news, backup alerts) goes to General
 
@@ -51,6 +52,9 @@ def _run_job(agent, name):
             print("[scheduler] telegram_morning: Telegram is not configured")
             return True
         return briefing.send_morning(agent, tg) is not False
+    if name == "business_report":                          # the 1st: the bots as a business, last month
+        from linda.business import business_report
+        return business_report.job(agent)
     if name == "whats_new":                                # the week's changes into linda-whats-new.md, Sundays
         from linda.skills import whats_new
         return whats_new.job(agent)

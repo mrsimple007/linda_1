@@ -31,6 +31,7 @@ GROUPS = [
     ("💰 Money and bots", [("summary", "this month's money (asks your PIN)"),
                           ("payments", "bot payments into my_finance (automatic every night)"),
                           ("payments check", "only look: totals vs the sheet, nothing written"),
+                          ("business", "the bots as a business: revenue, costs, profit (on the 1st by itself)"),
                           ("stats", "questions about your bots"), ("clients", "agency clients"),
                           ("client …", "add or show a client"), ("followups", "clients waiting for action")]),
     ("🎹 Music and chess", [("songs", "your songs and stages"), ("chess", "chess coach"),

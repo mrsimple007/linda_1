@@ -135,4 +135,20 @@ assert ran == [(2026, 12)] and cards == []
 ran.clear()
 B.job(ag, today=dt.date(2027, 1, 1))
 assert ran == [(2026, 12), (2027, 1)] and cards == ["Bot payments · December 2026 (final)"]
+# ---- the business report: revenue from the bots, costs from my_finance by keyword, profit vs the month before
+from linda.business import business_report as R  # noqa: E402
+E = lambda y, m, d, typ, amount, desc: {"date": dt.date(y, m, d), "type": typ, "amount": amount, "desc": desc}
+entries = [E(2026, 12, 4, "expense", 255000, "25 telegram ads grams"), E(2026, 12, 25, "expense", 158000, "Railway - bots"),
+           E(2026, 12, 5, "expense", 45000, "Kalit yasattirish"), E(2026, 11, 4, "expense", 378000, "25 Telegram gram"),
+           E(2026, 12, 30, "income", 4226000, "Simple Slides - payment")]
+ag.cfg = {**cfg}
+assert R.costs(ag, 2026, 12, entries) == [("25 telegram ads grams", 255000), ("Railway - bots", 158000)]   # not the key
+now = R.month(ag, 2026, 12, entries, sums=[("Simple Quizzer", 125, 2762500), ("Simple Slides", 382, 4580880)])
+assert now["revenue"] == 7343380 and now["spent"] == 413000 and now["profit"] == 6930380
+before = R.month(ag, 2026, 11, entries, sums=[("Simple Quizzer", 120, 1906000), ("Simple Slides", 388, 3968000)])
+title, secs, _ = R.card(ag, 2026, 12, entries, now=now, before=before)
+assert title == "Bots as a business · December 2026"
+assert "Total: 7 343 380 UZS</b> (+25% vs Nov)" in secs[0][1][-1] and "Profit: 6 930 380 UZS" in secs[2][1][0]
+ag.cfg = {**cfg, "business": {"expense_words": ["railway"]}}
+assert R.costs(ag, 2026, 12, entries) == [("Railway - bots", 158000)]                     # config.yaml decides
 print("all payments tests passed")
