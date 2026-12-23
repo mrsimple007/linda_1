@@ -311,15 +311,31 @@ def clean_description(desc, raw: str) -> Optional[str]:
     return desc[0].upper() + desc[1:]
 
 
+def json_obj(raw) -> Optional[dict]:
+    """The JSON object in a model's answer, or None. Forgives the usual slips: ```json fences, text around it,
+    trailing commas."""
+    m = re.search(r"\{.*\}", raw or "", re.S)
+    if not m:
+        return None
+    for s in (m.group(0), re.sub(r",\s*([}\]])", r"\1", m.group(0))):
+        try:
+            obj = json.loads(s)
+            return obj if isinstance(obj, dict) else None
+        except ValueError:
+            continue
+    return None
+
+
 def llm_json(chooser, system: str, user: str) -> Optional[dict]:
     try:
         raw = chooser(system, user) or ""
-        m = re.search(r"\{.*\}", raw, re.S)
-        obj = json.loads(m.group(0)) if m else None
     except Exception as e:
         print("[finance] llm:", repr(e)[:120])
         return None
-    return obj if isinstance(obj, dict) else None
+    obj = json_obj(raw)
+    if obj is None and raw:
+        print("[finance] llm: no JSON object in", repr(raw[:120]))
+    return obj
 
 
 # --------------------------------------------------------------------------- Google Sheets

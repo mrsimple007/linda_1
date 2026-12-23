@@ -46,7 +46,7 @@ def handle(agent, tg, text, where="", here=None, hints=""):
     from linda.skills import digest
     plan = None
     if not direct(text, here):
-        plan = digest.plan(agent, text, lambda s, u: llm_text(agent, s, u, temp=0, task="reader"),
+        plan = digest.plan(agent, text, lambda s, u: llm_text(agent, s, u, temp=0, task="reader", accept=_json_ok),
                            "\n".join(x for x in (where, hints) if x))
     if plan is None and not direct(text, here) and not hints.startswith("RETRY"):
         # every model was busy: do not half-do it through the agent loop; keep it and try again in a few minutes
@@ -92,6 +92,12 @@ def handle(agent, tg, text, where="", here=None, hints=""):
 RETRY_EVERY_S, RETRY_FOR_S = 180, 3600
 
 
+def _json_ok(txt):
+    """The reader's answer parses: otherwise the next model is asked (and the broken one is never cached)."""
+    from linda.business.finance import json_obj
+    return json_obj(txt) is not None
+
+
 def queue(agent, text, where, here, hints):
     """Keeps a message the AI could not read now (with where it was written), for retry()."""
     import json
@@ -119,7 +125,7 @@ def retry(agent, tg, now=None):
         with restore(snap):
             from linda.channels.telegram.common import llm_text
             from linda.skills import digest
-            plan = digest.plan(agent, item["text"], lambda s, u: llm_text(agent, s, u, temp=0, task="reader"),
+            plan = digest.plan(agent, item["text"], lambda s, u: llm_text(agent, s, u, temp=0, task="reader", accept=_json_ok),
                                item.get("where", ""))
             if plan is None:                              # still busy
                 if now - item["at"] < RETRY_FOR_S:

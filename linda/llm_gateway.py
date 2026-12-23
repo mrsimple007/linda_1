@@ -35,8 +35,9 @@ def _order(agent, task):
     return named + [p for p in provs if p not in named]
 
 
-def ask(agent, system, user, temp=0.2, task="general", timeout=30):
-    """One AI call -> text ('' when every model failed)."""
+def ask(agent, system, user, temp=0.2, task="general", timeout=30, accept=None):
+    """One AI call -> text ('' when every model failed). accept(text) -> bool: an answer it refuses (broken JSON)
+    is not cached and the next model is asked."""
     key = hashlib.sha1(f"{task}|{temp}|{system}|{user}".encode()).hexdigest() if temp == 0 else None
     hit = _cache.get(key) if key else None
     if hit and time.time() - hit[0] < CACHE_S:
@@ -51,6 +52,10 @@ def ask(agent, system, user, temp=0.2, task="general", timeout=30):
                 continue
             r = p.chat(msgs, None, temp=temp, timeout=timeout)
             txt = (getattr(r, "content", "") or "").strip()
+            if txt and accept is not None and not accept(txt):
+                _count(p.name, False)                      # it answered, but nothing usable: no rest, next model
+                print(f"[llm {p.name}] unusable answer: {txt[:80]!r}")
+                continue
             if txt:
                 _count(p.name, True)
                 if key:

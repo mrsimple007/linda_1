@@ -188,18 +188,19 @@ def _save_reference_direct(agent, tg, text):
 
 
 # ============================ LLM helper ========================================
-def llm_text(agent, system, user, temp=0.2, task="general"):
+def llm_text(agent, system, user, temp=0.2, task="general", accept=None):
     """One plain AI call through the gateway (linda/llm_gateway.py: the right free model for the task); the native
     Gemini client last. '' if everything fails."""
     from linda import llm_gateway
-    txt = llm_gateway.ask(agent, system, user, temp=temp, task=task)
+    txt = llm_gateway.ask(agent, system, user, temp=temp, task=task, accept=accept)
     if txt:
         return txt
     g = getattr(agent, "gemini", None)
     if g is not None:
         try:
             if agent.cloud():
-                return "".join(_chunk_text(c) for c in g.stream(user, system)).strip()
+                txt = "".join(_chunk_text(c) for c in g.stream(user, system)).strip()
+                return txt if accept is None or accept(txt) else ""
         except Exception as e:
             print("[llm gemini]", repr(e)[:120])
     return ""
