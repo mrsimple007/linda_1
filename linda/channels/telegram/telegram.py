@@ -651,7 +651,7 @@ class Telegram:
                         doc = m.get("document") or {}
                         if doc and on_file:
                             try:
-                                if on_file(doc.get("file_name") or "", doc.get("file_id")):
+                                if on_file(doc.get("file_name") or "", doc.get("file_id"), m.get("caption") or ""):
                                     continue
                             except Exception as e:
                                 print("[telegram] file handler failed:", repr(e)[:150])

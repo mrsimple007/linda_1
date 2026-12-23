@@ -275,7 +275,7 @@ def _notes_command(agent, tg, rest):
 DIRECT = {"idea": "idea", "goal": "goal", "profile": "profile", "task": "task", "journal": "journal", "note": "note"}
 
 
-CMD_TOPIC = {"norway": "phd", "phd": "phd", "germany": "phd", "letter": "phd", "applied": "phd", "deadlines": "phd", "result": "phd", "prep": "phd", "tasks": "tasks", "done": "tasks", "plan": "tasks",
+CMD_TOPIC = {"norway": "phd", "phd": "phd", "germany": "phd", "letter": "phd", "applied": "phd", "deadlines": "phd", "result": "phd", "prep": "phd", "email": "phd", "docs": "phd", "tasks": "tasks", "done": "tasks", "plan": "tasks",
              "plans": "tasks", "task": "tasks", "reminders": "tasks", "today": "tasks",
              "birthdays": "tasks", "review": "general", "goal": "goals", "goals": "goals", "idea": "ideas", "ideas": "ideas",
              "projects": "projects", "note": "notes",
@@ -333,7 +333,7 @@ def _command_in_topic(agent, tg, cmd, rest):
         if cmd == "followups":
             return proactive.send_followups(agent, tg, quiet=False)
         return proactive.send_weekly_review(agent, tg)
-    if cmd in ("norway", "phd", "germany", "letter", "applied", "deadlines", "result", "prep"):
+    if cmd in ("norway", "phd", "germany", "letter", "applied", "deadlines", "result", "prep", "email"):
         from linda.skills import phd
         return phd.telegram_command(agent, tg, rest, cmd)
     if cmd in ("chess", "puzzle"):
@@ -364,6 +364,17 @@ def _command_in_topic(agent, tg, cmd, rest):
         return _goals_list(agent, tg)
     if cmd == "projects":
         return _projects_list(agent, tg)
+    if cmd == "docs":
+        from linda.skills.applications import documents
+        if rest.lower().startswith("remove "):
+            k = rest.split(None, 1)[1].strip().lower().replace(" ", "_")
+            n = documents.remove(agent.cfg, k)
+            return tg.send_styled("Documents", icon="📎", intro=f"Removed {n} file(s) of kind {esc(k)}.")
+        lines = [esc(x) for x in documents.summary(agent.cfg)]
+        return tg.send_styled("Documents", [("Stored", lines)] if lines else [], icon="📎",
+                              intro="" if lines else "No documents yet. Send your CV, diplomas and transcripts to me "
+                                                     "as files, with a caption like \"my CV\" or \"master transcript\".",
+                              footer="Remove one: /docs remove cv")
     if cmd == "inbox":
         return _inbox(agent, tg, rest)
     if cmd == "status":

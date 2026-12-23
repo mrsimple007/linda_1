@@ -1,0 +1,125 @@
+"""/email norway 3: an application email as a DRAFT in your Gmail, ready to check and send yourself.
+
+Linda reads the ad, finds the address applications go to, lets the AI pick the documents the ad asks for from your
+stored ones (applications/documents.py), adds the motivation / cover letter (written first if there is none yet),
+writes a short email and saves it all in Gmail's Drafts over IMAP. Nothing is ever sent: the app password allows
+it, but Linda never does it. You open the draft, check it and press Send."""
+import datetime
+import email.message
+import imaplib
+import json
+import mimetypes
+import os
+import pathlib
+import re
+import time
+
+APPLY_WORDS = re.compile(r"apply|application|send|submit|søknad|søk|bewerbung|bewerben|senden|einreichen|e-?mail", re.I)
+ASK_WORDS = re.compile(r"question|contact|information|enquir|inquir|kontakt|spørsmål|fragen|auskunft", re.I)
+NOT_TO = re.compile(r"no-?reply|donotreply|privacy|gdpr|datenschutz|webmaster|support@", re.I)
+
+PICK = (
+    "You prepare an application email for one position. From the ad, decide which of the applicant's stored "
+    "documents to attach and write the email. STORED DOCUMENTS (kind: label) are listed. Return ONLY JSON "
+    '{"attach": ["kind", ...], "missing": ["a document the ad asks for that is not stored, in a few words"], '
+    '"by_email": true or false, "subject": "...", "body": "..."}. by_email = the ad asks to apply by email (false '
+    "when it says to use an online form or portal). subject = the position title and the reference number if any. "
+    "body = 80 to 140 words, plain text: 'Dear Sir/Madam,', one sentence naming the position and reference, one or "
+    "two sentences on why he fits (only facts below), a line listing the attached documents, 'Yours faithfully,' "
+    "his name and email. No dashes, no bold, no 'I am excited', no inflated words. Attach the motivation letter "
+    "always (kind letter).\n\nHIS FACTS:\n{facts}")
+
+
+def recipients(text):
+    """Addresses in the ad that applications go to (not no-reply / privacy ones), the likeliest first."""
+    found = []
+    for m in re.finditer(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", text or ""):
+        addr = m.group(0).rstrip(".")
+        if NOT_TO.search(addr) or addr in [a for _, a in found]:
+            continue
+        before = text[max(0, m.start() - 150):m.start()]
+        hits = list(APPLY_WORDS.finditer(before))
+        score = (len(before) - hits[-1].end()) if hits else 500      # closer to "send your application to": better
+        if ASK_WORDS.search(text[max(0, m.start() - 60):m.start()]):
+            score += 300                                          # "questions: contact ..." is a person, not the inbox
+        found.append((score, addr))
+    return [a for _, a in sorted(found, key=lambda x: x[0])]
+
+
+def latest_letter(cfg, title):
+    """The newest letter .docx for this title in phd/letters, or None."""
+    d = pathlib.Path(cfg.get("data_dir", "data")).expanduser() / "phd" / "letters"
+    key = re.sub(r"[^\w]+", " ", title.lower())[:40].strip()
+    best = None
+    for f in d.glob("*.docx") if d.is_dir() else []:
+        if f.name.startswith(("Motivation letter", "Cover letter")) and key[:25] in re.sub(r"[^\w]+", " ", f.name.lower()):
+            if best is None or f.stat().st_mtime > best.stat().st_mtime:
+                best = f
+    return best
+
+
+def build(agent, what):
+    """-> dict with the email (EmailMessage), to, subject, attached, missing, by_email, letter (path)."""
+    from linda.skills import phd
+    from linda.skills.applications import documents
+    cfg = agent.cfg
+    what = phd._ai_what(agent, what)
+    title, employer, text, ref, link, deadline, info = phd.resolve(cfg, what)
+    letter = latest_letter(cfg, title)
+    if letter is None:                                    # no letter yet: write it first
+        letter = phd.write_letter(agent, what)["path"]
+    stored = documents.listing(cfg)
+    kinds = "\n".join(f"{k}: {documents.label(k)}" for k in stored) or "(none stored yet)"
+    raw = phd._llm(agent, PICK.replace("{facts}", phd.context(cfg, "2")),
+                   f"STORED DOCUMENTS:\nletter: Motivation letter\n{kinds}\n\nPOSITION: {title}\nEMPLOYER: {employer}\n"
+                   f"REFERENCE: {ref or 'none'}\n\nAD:\n{text[:7000]}", temp=0.2)
+    obj = phd._json(raw) or {}
+    to = recipients(text)
+    attach = [letter] + [p for k in obj.get("attach") or [] if k in stored for p in stored[k]]
+    msg = email.message.EmailMessage()
+    msg["From"] = os.getenv("GMAIL_ADDRESS", "")
+    if to:
+        msg["To"] = to[0]
+    msg["Subject"] = str(obj.get("subject") or f"Application: {title}" + (f" ({ref})" if ref else ""))[:180]
+    msg.set_content(phd.tidy(str(obj.get("body") or "")) or f"Dear Sir/Madam,\n\nPlease find attached my application "
+                    f"for {title}.\n\nYours faithfully,\nMuslimbek Abdurahimov")
+    for p in attach:
+        ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        main, sub = ctype.split("/", 1)
+        name = p.name.split("__", 1)[-1]
+        msg.add_attachment(p.read_bytes(), maintype=main, subtype=sub, filename=name)
+    return {"email": msg, "to": to, "subject": msg["Subject"], "attached": [p.name.split("__", 1)[-1] for p in attach],
+            "missing": [str(x) for x in obj.get("missing") or []][:8], "by_email": obj.get("by_email") is not False,
+            "title": title, "link": link}
+
+
+def drafts_folder(box):
+    """Gmail's Drafts folder, in any interface language (the one with the \\Drafts flag)."""
+    typ, data = box.list()
+    for line in data or []:
+        s = line.decode(errors="replace") if isinstance(line, bytes) else str(line)
+        if "\\Drafts" in s:
+            m = re.search(r'"([^"]+)"\s*$', s) or re.search(r"(\S+)\s*$", s)
+            return m.group(1)
+    return "[Gmail]/Drafts"
+
+
+def save_draft(msg, connect=None):
+    """Puts the email in Gmail's Drafts. Never sends."""
+    box = connect() if connect else imaplib.IMAP4_SSL("imap.gmail.com")
+    if not connect:
+        box.login(os.getenv("GMAIL_ADDRESS"), os.getenv("GMAIL_APP_PASSWORD"))
+    try:
+        folder = drafts_folder(box)
+        typ, data = box.append(f'"{folder}"', "\\Draft", imaplib.Time2Internaldate(time.time()), msg.as_bytes())
+        if typ != "OK":
+            raise RuntimeError(f"Gmail did not take the draft: {data}")
+        return folder
+    finally:
+        try:
+            box.logout()
+        except Exception:
+            pass
+
+
+_ = (datetime, json)

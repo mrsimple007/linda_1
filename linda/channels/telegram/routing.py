@@ -5,6 +5,7 @@ import threading
 import time
 import os
 from linda import tools
+from linda.channels.telegram.telegram import esc
 
 TX_ENTRY = re.compile(r"^\s*(?:[a-zа-я]{1,10}\s*[:,]\s*)?[+\-\u2212\u2013\u2014]\s*\d", re.I)
 
@@ -380,7 +381,7 @@ def start_telegram(agent, tg):
         print("[data ask] disabled:", repr(e)[:150])
 
     tg.set_commands(COMMANDS)
-    tg.listen(lambda text: on_telegram_text(agent, tg, text), on_file=lambda name, fid: on_telegram_file(agent, tg, name, fid),
+    tg.listen(lambda text: on_telegram_text(agent, tg, text), on_file=lambda name, fid, caption="": on_telegram_file(agent, tg, name, fid, caption),
               on_voice=lambda fid, secs: on_telegram_voice(agent, tg, fid, secs))
 
 
@@ -418,13 +419,28 @@ def transcribe_voice(agent, data):
     return text.strip()
 
 
-def on_telegram_file(agent, tg, name, file_id):
-    """Files sent to the bot. Only .pgn (chess games) for now; anything else goes on as before (its caption)."""
-    if not name.lower().endswith(".pgn"):
+DOC_WORDS = re.compile(r"\b(doc|document|application|apply|ariza|hujjat|документ)", re.I)
+
+
+def on_telegram_file(agent, tg, name, file_id, caption=""):
+    """Files sent to the bot: .pgn -> the chess coach; CV, diplomas, transcripts, certificates -> your application
+    documents (used by /email). Anything else goes on as before (its caption as text)."""
+    if name.lower().endswith(".pgn"):
+        from linda.skills import chess_coach
+        with _typing(tg):
+            return chess_coach.telegram_file(agent, tg, name, tg.download(file_id))
+    from linda.skills.applications import documents
+    from linda.channels.telegram.telegram import written_in
+    if not documents.is_document(name):
         return False
-    from linda.skills import chess_coach
-    with _typing(tg):
-        return chess_coach.telegram_file(agent, tg, name, tg.download(file_id))
+    kind = documents.kind_of(name, caption)
+    if kind == "other" and not DOC_WORDS.search(caption or "") and written_in(tg) != "phd":
+        return False                                        # not an application document: as before
+    kind, path = documents.save(agent.cfg, name, tg.download(file_id), caption)
+    tg.send_styled("Documents", icon="📎", intro=f"Saved as <b>{documents.label(kind)}</b>: {esc(path.name.split('__', 1)[1])}"
+                   + ("\nNot sure what it is: add a caption like \"master transcript\" when you send it again."
+                      if kind == "other" else ""), footer="/docs lists them; /email norway 3 attaches what an ad asks for")
+    return True
 
 
 # names from the sibling modules (imported last, so mutual use works)

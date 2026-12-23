@@ -969,6 +969,30 @@ def send_prep(agent, tg, ref):
     return _background(tg, "Interview prep", job)
 
 
+def send_email_draft(agent, tg, what):
+    """Background job: build the application email and save it as a Gmail draft (never sent)."""
+    from linda.skills import inbox
+    from linda.skills.applications import mailer
+    if not inbox.configured():
+        raise InputProblem("Gmail is not set up (GMAIL_ADDRESS and GMAIL_APP_PASSWORD in .env).")
+
+    def job():
+        from linda.channels.telegram.telegram import esc
+        r = mailer.build(agent, what)
+        folder = mailer.save_draft(r["email"])
+        lines = [f"To: {esc(r['to'][0]) if r['to'] else '<b>no address in the ad</b>: add it in Gmail'}",
+                 f"Subject: {esc(r['subject'])}", "Attached: " + esc(", ".join(r["attached"]))]
+        if len(r["to"]) > 1:
+            lines.append("Other addresses in the ad: " + esc(", ".join(r["to"][1:4])))
+        if r["missing"]:
+            lines.append("⚠️ The ad also asks for: " + esc("; ".join(r["missing"])))
+        if not r["by_email"]:
+            lines.append(f"⚠️ The ad seems to want its online form, not email: {esc(r['link'])}")
+        tg.send_styled("Application email", [("", lines)], icon="📧",
+                       intro=f"Draft saved in your Gmail ({esc(folder)}). Open it, check it, and press Send yourself.")
+    return _background(tg, "Application email", job)
+
+
 def example(cfg, kind):
     """A finished letter for another position (phd/examples/<kind>-letter-example.txt), shown to the model as the
     standard to match. '' when there is none."""
@@ -1083,7 +1107,9 @@ HELP = ("🔎 /norway find: new PhD positions and ML/AI jobs in Norway (Jobbnorg
         "✅ /applied norway 2: mark a row as applied (or just write \"applied\" after a letter)\n"
         "🎉 /result norway 2 interview 20.12: what came back (interview, rejected, offer, task) and the day the email "
         "came (today when left out), or just \"norway 2 interview 20.12\". An interview also brings a prep sheet\n"
-        "🎯 /prep norway 2: an interview prep sheet (pitch, likely questions with your answers, topics, your questions)")
+        "🎯 /prep norway 2: an interview prep sheet (pitch, likely questions with your answers, topics, your questions)\n"
+        "📧 /email norway 2: the application email as a Gmail draft, with the letter and the documents the ad asks for "
+        "(send your CV, diplomas, transcripts as files first; /docs lists them). You press Send")
 
 
 def _short(text, n=90):
@@ -1148,7 +1174,8 @@ def _background(tg, title, job):
     threading.Thread(target=work, daemon=True).start()
 
 
-COMMANDS = {"letter": "letter", "applied": "applied", "deadlines": "deadlines", "result": "result", "prep": "prep"}   # /letter 117 = /norway letter 117
+COMMANDS = {"letter": "letter", "applied": "applied", "deadlines": "deadlines", "result": "result", "prep": "prep",
+            "email": "email"}   # /letter 117 = /norway letter 117
 
 
 def telegram_command(agent, tg, rest, cmd="norway"):
@@ -1159,7 +1186,7 @@ def telegram_command(agent, tg, rest, cmd="norway"):
         rest = f"{COMMANDS[cmd]} {rest}".strip()
     from linda.channels.telegram.telegram import only
     sub = (rest.split() or [""])[0].lower()
-    group = sub in ("find", "search", "scan", "letter", "applied", "apply", "done", "result", "prep")
+    group = sub in ("find", "search", "scan", "letter", "applied", "apply", "done", "result", "prep", "email")
     with topic(tg, "phd"), (contextlib.nullcontext() if group else only("private")):   # lists and help: private
         return _command(agent, tg, rest, "germany" if cmd == "germany" else "norway")
 
@@ -1227,6 +1254,14 @@ def _command(agent, tg, rest, region="norway"):
             tg.send_file(str(r["path"]), caption=letter_caption(r))   # only the .docx: the checks go to the log
             print("[phd] letter checks:", "; ".join(r["mismatch"] + r["check"])[:1500])
         return _background(tg, "Motivation letter", job)
+    if sub == "email":                                    # /email norway 3: an application email as a Gmail draft
+        what = rest[len(words[0]):].strip()
+        if not what:
+            from linda.channels.telegram.telegram import replied_to
+            what = target_from_reply(agent.cfg, replied_to()) or ""
+        if not what:
+            return tg.send_styled("Application email", icon="📧", intro="Write it like: /email norway 3")
+        return send_email_draft(agent, tg, what)
     if sub == "prep":                                     # /prep norway 3: an interview prep sheet
         what = rest[len(words[0]):].strip()
         if not what:
