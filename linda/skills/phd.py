@@ -428,6 +428,24 @@ def week_stats(cfg, start, end, sheets=None):
     return out
 
 
+def interview_task(agent, title, employer="", on=None):
+    """A task to prepare for an interview: due the day before it when the date is known. -> the task title."""
+    import datetime as _dt
+    from linda.tools.tasks import _task_add
+    name = f"Prepare for the interview: {_short(title, 70)}" + (f" ({_short(employer, 30)})" if employer else "")
+    due = ""
+    if on:
+        try:
+            due = str(max(_dt.date.fromisoformat(str(on)) - _dt.timedelta(days=1), _dt.date.today()))
+        except ValueError:
+            due = ""
+    try:
+        _task_add(agent, {"title": name, "due": due}, "")
+    except Exception as e:
+        print("[phd] interview task:", repr(e)[:120])
+    return name
+
+
 def mark_result(agent, tg, ref, result, day=None):
     from linda.channels.telegram.telegram import Html, esc
     label = ref_label(agent.cfg, ref)
@@ -435,7 +453,12 @@ def mark_result(agent, tg, ref, result, day=None):
         text, title = Sheet(agent.cfg, ref[0]).mark_result(ref[1], result, day)
     except Exception as e:
         return tg.send_styled("Result", icon="⚠️", intro=esc(str(e)))
-    if result == "interview":                              # the prep sheet follows by itself (a few minutes)
+    if result == "interview":                              # a prep task now, the prep sheet in a few minutes
+        try:
+            row = Sheet(agent.cfg, ref[0]).rows(ref[1], ref[1])[0]
+            interview_task(agent, row[0], row[1])
+        except Exception as e:
+            print("[phd] interview task:", repr(e)[:150])
         try:
             send_prep(agent, tg, ref)
         except Exception as e:

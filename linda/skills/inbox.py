@@ -116,7 +116,8 @@ CLASSIFY = (
     "You read one email the user received about his job and PhD applications, and decide what it means for his "
     "application sheets. POSITIONS lists his applications (row reference | employer | title | status).\n"
     'Return ONLY JSON {"result": "applied" | "interview" | "rejected" | "offer" | "task" | "none", "row": "<row '
-    'reference exactly as in POSITIONS, or NONE>", "sure": true or false, "summary": "at most 12 words"}.\n'
+    'reference exactly as in POSITIONS, or NONE>", "sure": true or false, "summary": "at most 12 words", '
+    '"interview_on": "YYYY-MM-DD when the email gives the interview date, else null"}.\n'
     "applied = an automatic or personal confirmation that his application was received. interview = an invitation "
     "to an interview or a call. rejected = they will not continue with him. offer = a job or PhD offer. task = a test "
     "task or assignment to do. none = anything else (job alerts, newsletters, a reminder to apply, marketing). "
@@ -167,7 +168,9 @@ def classify(agent, m, rows):
         return None
     res = str(obj.get("result", "none")).lower()
     return {"result": res if res in RESULTS else "none", "row": phd.parse_ref(agent.cfg, str(obj.get("row") or "")),
-            "sure": obj.get("sure") is True, "summary": str(obj.get("summary") or "")[:120]}
+            "sure": obj.get("sure") is True, "summary": str(obj.get("summary") or "")[:120],
+            "interview_on": str(obj["interview_on"])[:10] if re.match(r"\d{4}-\d\d-\d\d",
+                                                                    str(obj.get("interview_on") or "")) else None}
 
 
 def apply(agent, m, c):
@@ -253,7 +256,12 @@ def check(agent, tg, connect=None):
                 f"{sender} ({when}): <i>{esc(m['subject'][:90])}</i>\n{esc(c['summary'])}\n"
                 f"{label} → <b>{esc(what)}</b> in the sheet."), footer="Wrong? /inbox undo")
             done += 1
-            if c["result"] == "interview":
+            if c["result"] == "interview":                 # a prep task (due the day before) + the prep sheet
+                try:
+                    r = phd.Sheet(agent.cfg, c["row"][0]).rows(c["row"][1], c["row"][1])[0]
+                    phd.interview_task(agent, r[0], r[1], c.get("interview_on"))
+                except Exception as e:
+                    print("[inbox] interview task:", repr(e)[:120])
                 try:
                     phd.send_prep(agent, tg, c["row"])
                 except Exception as e:

@@ -381,4 +381,13 @@ assert phd._ai_what(Ag(), "https://www.jobbnorge.no/en/available-jobs/job/311698
 assert len(asked) == n                                                          # no AI call for exact forms
 phd._llm = lambda agent, system, user, temp=0.1: "NONE"
 assert phd._ai_what(Ag(), "something random") == "something random"            # not sure: left as typed
+# ---- interview: a prep task, due the day before when the date is known
+import linda.tools.tasks as tasks_mod  # noqa: E402
+added = []
+tasks_mod._task_add = lambda agent, a, text: added.append(a)
+phd._short = lambda t, n=90: t
+assert phd.interview_task(object(), "PhD Reliability", "NTNU", "2027-01-05") == "Prepare for the interview: PhD Reliability (NTNU)"
+assert added[-1] == {"title": "Prepare for the interview: PhD Reliability (NTNU)", "due": "2027-01-04"}
+phd.interview_task(object(), "X", "", None)
+assert added[-1]["due"] == ""
 print("all phd tests passed")

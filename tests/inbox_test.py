@@ -97,8 +97,9 @@ phd.Sheet = FakeSheet
 answers = {}
 phd._llm = lambda agent, system, user, temp=0.1: json.dumps(answers[next(k for k in answers if k in user)])
 inbox.positions = lambda agent: ["norway 3 | AKVA group | LLM-operatør | open", "117 | NTNU | PhD Reliability | Applied"]
-preps = []
+preps, itasks = [], []
 phd.send_prep = lambda agent, tg, ref: preps.append(ref)
+phd.interview_task = lambda agent, title, employer="", on=None: itasks.append((title, on))
 
 
 class TG:
@@ -117,7 +118,8 @@ os.environ.update(GMAIL_ADDRESS="x@gmail.com", GMAIL_APP_PASSWORD="x")
 answers.update({"received your application": {"result": "applied", "row": "norway 3", "sure": True,
                                               "summary": "AKVA received the application"},
                 "invite you to an interview": {"result": "interview", "row": "117", "sure": True,
-                                               "summary": "NTNU invites to an interview"},
+                                               "summary": "NTNU invites to an interview",
+                                               "interview_on": "2027-01-05"},
                 "Leider": {"result": "rejected", "row": "NONE", "sure": False, "summary": "A German rejection"}})
 box2 = Box({1: mail("AKVA <hr@akva.no>", "Application received", "We have received your application for LLM-operatør.",
                     date="Mon, 21 Dec 2026 10:00:00 +0100"),
@@ -129,6 +131,7 @@ assert inbox.check(ag, tg, connect=lambda: box2) == 2
 assert ("applied", "Norway", 3, datetime.date(2026, 12, 21)) in FakeSheet.marks          # the EMAIL's date
 assert ("interview", "Sheet1", 117, datetime.date(2026, 12, 22)) in FakeSheet.marks
 assert preps == [("Sheet1", 117)]                                                        # the prep sheet follows
+assert itasks == [("PhD Reliability", "2027-01-05")]                                     # and a prep task
 texts = [i for i, _ in tg.out]
 assert any("Norway row 3 → <b>Applied - 21.12.2026</b>" in t for t in texts)
 assert any("can't tell which row" in t and "rejected" in t for t in texts)              # not sure: asked
