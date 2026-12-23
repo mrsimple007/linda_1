@@ -437,9 +437,11 @@ def on_telegram_file(agent, tg, name, file_id, caption=""):
     if kind == "other" and not DOC_WORDS.search(caption or "") and written_in(tg) != "phd":
         return False                                        # not an application document: as before
     kind, path = documents.save(agent.cfg, name, tg.download(file_id), caption)
-    tg.send_styled("Documents", icon="📎", intro=f"Saved as <b>{documents.label(kind)}</b>: {esc(path.name.split('__', 1)[1])}"
+    from linda.channels.telegram.telegram import Html
+    tg.send_styled("Documents", icon="📎", intro=Html(f"Saved as <b>{documents.label(kind)}</b>: "
+                                                     f"{esc(path.name.split('__', 1)[1])}"
                    + ("\nNot sure what it is: add a caption like \"master transcript\" when you send it again."
-                      if kind == "other" else ""), footer="/docs lists them; /email norway 3 attaches what an ad asks for")
+                      if kind == "other" else "")), footer="/docs lists them; /email norway 3 attaches what an ad asks for")
     return True
 
 

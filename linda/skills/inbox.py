@@ -216,7 +216,7 @@ def undo(agent):
 # ------------------------------------------------------------------ the check
 def check(agent, tg, connect=None):
     """Reads new emails and acts on the application replies. -> number of emails acted on."""
-    from linda.channels.telegram.telegram import esc, topic
+    from linda.channels.telegram.telegram import Html, esc, topic
     from linda.skills import phd
     mails = [m for m in fetch_new(agent.store, connect) if relevant(m)]
     if not mails:
@@ -231,9 +231,12 @@ def check(agent, tg, connect=None):
         when = f"{m['date']:%d.%m.%Y}"
         with topic(tg, "phd"):
             if not (c["row"] and c["sure"]):               # not sure which row: ask, never guess
-                tg.send_styled("From your email", icon="📬", intro=f"{sender} ({when}): {esc(c['summary'])}\n"
-                               f"It looks like <b>{c['result']}</b>, but I can't tell which row. Reply like: "
-                               f"<code>norway 3 {c['result']} {m['date']:%d.%m}</code>")
+                if c["result"] == "applied":
+                    continue                               # "we received it": you mark those yourself, no question
+                tg.send_styled("From your email", icon="📬", intro=Html(
+                    f"{sender} ({when}): <i>{esc(m['subject'][:90])}</i>\n{esc(c['summary'])}\n"
+                    f"It looks like <b>{c['result']}</b>, but I can't tell which row. Reply like: "
+                    f"<code>norway 3 {c['result']} {m['date']:%d.%m}</code>"))
                 continue
             try:
                 what, rec = apply(agent, m, c)
@@ -246,8 +249,9 @@ def check(agent, tg, connect=None):
                 continue
             agent.store.set("inbox:last_change", json.dumps(rec))
             label = phd.ref_label(agent.cfg, c["row"]).capitalize()
-            tg.send_styled("From your email", icon="📬", intro=f"{sender} ({when}): {esc(c['summary'])}\n"
-                           f"{label} → <b>{esc(what)}</b> in the sheet.", footer="Wrong? /inbox undo")
+            tg.send_styled("From your email", icon="📬", intro=Html(
+                f"{sender} ({when}): <i>{esc(m['subject'][:90])}</i>\n{esc(c['summary'])}\n"
+                f"{label} → <b>{esc(what)}</b> in the sheet."), footer="Wrong? /inbox undo")
             done += 1
             if c["result"] == "interview":
                 try:

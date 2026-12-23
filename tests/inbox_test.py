@@ -152,4 +152,13 @@ c = inbox.candidates(rows, {"from": "AKVA group <recruitment@akvagroup.com>", "s
                             "body": "invite you"})
 assert c[0] == "norway 3 | AKVA group | LLM-operatør | open" and len(c) <= 25
 assert inbox.candidates(rows[:5], {"from": "", "subject": "", "body": ""}) == rows[:5]   # small sheets: all rows
+# ---- "we received your application" with no clear row: no question (you mark applied yourself)
+answers.clear()
+answers.update({"received": {"result": "applied", "row": "NONE", "sure": False, "summary": "Receipt from NTNU"}})
+tg2 = TG()
+inbox.check(ag, tg2, connect=lambda: Box({5: mail("Jobbnorge <x@jobbnorge.no>", "Application received", "We have "
+                                                                                                          "received your application.")}))
+assert tg2.out == []
+from linda.channels.telegram.telegram import Html, card  # noqa: E402
+assert "<b>x</b>" in card("t", intro=Html("<b>x</b>"))[0] and "&lt;b&gt;" in card("t", intro="<b>x</b>")[0]
 print("all inbox tests passed")

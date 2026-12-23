@@ -387,7 +387,7 @@ def last_letter(store, today=None, cfg=None):
 
 
 def mark(agent, tg, ref):
-    from linda.channels.telegram.telegram import esc
+    from linda.channels.telegram.telegram import Html, esc
     if ref is None:
         return tg.send_styled("Applied", icon="🎓", intro="Which row? Write: applied 113 (or applied s2-5 for Sheet2)")
     label = ref_label(agent.cfg, ref)
@@ -398,8 +398,8 @@ def mark(agent, tg, ref):
     if status == "already":
         return tg.send_styled("Applied", icon="🎓", intro=f"{label.capitalize()} ({esc(title[:90])}) is already marked: "
                               f"{esc(old)}.")
-    return tg.send_styled("Applied", icon="✅", intro=f"{label.capitalize()}: {esc(title[:120])}\nMarked "
-                          f"<b>{esc(status)}</b>, row coloured yellow in the sheet. Good luck!")
+    return tg.send_styled("Applied", icon="✅", intro=Html(f"{label.capitalize()}: {esc(title[:120])}\nMarked "
+                          f"<b>{esc(status)}</b>, row coloured yellow in the sheet. Good luck!"))
 
 
 def week_stats(cfg, start, end, sheets=None):
@@ -429,7 +429,7 @@ def week_stats(cfg, start, end, sheets=None):
 
 
 def mark_result(agent, tg, ref, result, day=None):
-    from linda.channels.telegram.telegram import esc
+    from linda.channels.telegram.telegram import Html, esc
     label = ref_label(agent.cfg, ref)
     try:
         text, title = Sheet(agent.cfg, ref[0]).mark_result(ref[1], result, day)
@@ -443,8 +443,8 @@ def mark_result(agent, tg, ref, result, day=None):
     icon = {"interview": "🎉", "offer": "🏆", "task": "📝", "rejected": "📭"}[result]
     tail = {"interview": "Good luck! Your prep sheet (.docx) follows in a few minutes.", "offer": "Congratulations!", "task": "You can do it.",
             "rejected": "On to the next one."}[result]
-    return tg.send_styled("Result", icon=icon, intro=f"{label.capitalize()}: {esc(title[:120])}\nMarked <b>{esc(text)}"
-                                                      f"</b> in the sheet. {tail}")
+    return tg.send_styled("Result", icon=icon, intro=Html(f"{label.capitalize()}: {esc(title[:120])}\nMarked "
+                                                           f"<b>{esc(text)}</b> in the sheet. {esc(tail)}"))
 
 
 def telegram_text(agent, tg, text):

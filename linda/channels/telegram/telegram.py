@@ -164,12 +164,17 @@ def plain_of(html_text):
     return _html.unescape(TAG.sub("", html_text.replace("<br>", "\n"))).strip()
 
 
+class Html(str):
+    """Text that is already HTML (Linda's own wording with <b>/<code>): a card shows it as is. Plain str intros are
+    escaped, because they often hold the AI's or the user's words."""
+
+
 def card(title, sections=(), footer="", icon="✨", intro=""):
     """sections: [(heading, [html lines])]. Lines are raw HTML (escape user text with esc()).
     title, intro, footer and headings are escaped here. Returns (html, plain)."""
     out = [f"<b>{icon} {esc(title)}</b>"]
     if intro:
-        out.append(f"\n{esc(intro)}")
+        out.append(f"\n{intro if isinstance(intro, Html) else esc(intro)}")
     for heading, lines in sections:
         if not lines:
             continue
