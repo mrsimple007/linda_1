@@ -11,6 +11,7 @@ from linda.channels.telegram import telegram as T  # noqa: E402
 from linda.channels.telegram import understand  # noqa: E402
 from linda.skills import phd, chess_coach  # noqa: E402
 from linda.business import clients, bot_stats  # noqa: E402
+from linda.skills.applications import documents  # noqa: E402
 
 calls = []
 phd.mark = lambda agent, tg, ref: calls.append(("applied", ref))
@@ -23,6 +24,9 @@ R.finance_gate = lambda agent, tg, t: "my balance" in t.lower()
 R.fin_refine = lambda agent, tg, t: False
 R._command = lambda agent, tg, cmd, rest: calls.append(("command", cmd, rest))
 R._free_text = lambda agent, tg, t: calls.append(("free", t))
+documents.find_names = lambda cfg, text: [n for n in ("CV_old.pdf", "diploma-translate.pdf") if n.lower() in (text or "").lower()]
+documents.classify = lambda agent, name, caption="", data=b"": ("bachelor_diploma", True)
+documents.refile = lambda cfg, name, kind: calls.append(("refile", name, kind)) or "path"
 
 
 class FC:
@@ -98,6 +102,7 @@ CASES = [
     ("Nf3", None, "chess"),
     ("client Ali paid the visa fee", None, "clients_text"),
     ("how many new users in quizzer today", None, "bot_stats"),
+    ("diploma-translate.pdf - this is my bachelor diploma", None, "document_fix"),   # was filed as master's
 ]
 bad = [(t, here, want, got) for t, here, want in CASES if (got := route(t, here)) != want]
 assert not bad, "\n".join(f"{t!r} in {here}: expected {want}, got {got}" for t, here, want, got in bad)

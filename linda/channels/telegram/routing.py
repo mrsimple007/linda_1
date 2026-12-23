@@ -255,6 +255,32 @@ def undo(m):
     return True
 
 
+@handler(35)
+def document_fix(m):
+    """'this is the bachelor diploma' as a reply to a 'Saved as' card, or a message naming a stored file: refiled."""
+    from linda.skills.applications import documents
+    if m.command:
+        return False
+    names = documents.find_names(m.agent.cfg, m.t)
+    if not names and "Saved as" in (m.reply or ""):
+        names = documents.find_names(m.agent.cfg, m.reply)
+    if not names:
+        return False
+    from linda.channels.telegram.telegram import Html
+    lines = []
+    for name in names[:5]:
+        kind, _ = documents.classify(m.agent, name, m.t)
+        if kind == "other":
+            continue
+        path = documents.refile(m.agent.cfg, name, kind)
+        if path:
+            lines.append(f"{esc(name)} → <b>{documents.label(kind)}</b>")
+    if not lines:
+        return False
+    m.tg.send_styled("Documents", icon="📎", intro=Html("Refiled:\n" + "\n".join(lines)), footer="/docs lists them")
+    return True
+
+
 @handler(40)
 def applications(m):
     """'applied', 'norway 2 - applied', 'norway 3 interview 20.12': the application sheets."""
@@ -432,25 +458,30 @@ DOC_WORDS = re.compile(r"\b(doc|document|application|apply|ariza|hujjat|доку
 
 
 def on_telegram_file(agent, tg, name, file_id, caption=""):
-    """Files sent to the bot: .pgn -> the chess coach; CV, diplomas, transcripts, certificates -> your application
-    documents (used by /email). Anything else goes on as before (its caption as text)."""
+    """Files sent to the bot: .pgn -> the chess coach; any PDF / Word / image sent privately or in PhD & Jobs (or with
+    words like 'document') -> your application documents: the AI reads the name, the caption and the first page and
+    files it (CV, master's transcript...). Never silently dropped there; wrong kind -> reply with what it is."""
     if name.lower().endswith(".pgn"):
         from linda.skills import chess_coach
         with _typing(tg):
             return chess_coach.telegram_file(agent, tg, name, tg.download(file_id))
     from linda.skills.applications import documents
-    from linda.channels.telegram.telegram import written_in
+    from linda.channels.telegram.telegram import Html, _where, written_in
     if not documents.is_document(name):
         return False
-    kind = documents.kind_of(name, caption)
-    if kind == "other" and not DOC_WORDS.search(caption or "") and written_in(tg) != "phd":
-        return False                                        # not an application document: as before
-    kind, path = documents.save(agent.cfg, name, tg.download(file_id), caption)
-    from linda.channels.telegram.telegram import Html
-    tg.send_styled("Documents", icon="📎", intro=Html(f"Saved as <b>{documents.label(kind)}</b>: "
-                                                     f"{esc(path.name.split('__', 1)[1])}"
-                   + ("\nNot sure what it is: add a caption like \"master transcript\" when you send it again."
-                      if kind == "other" else "")), footer="/docs lists them; /email norway 3 attaches what an ad asks for")
+    origin = getattr(_where, "origin", None)
+    private = bool(origin) and str(origin[0]) == str(getattr(tg, "chat_id", ""))
+    if not (private or written_in(tg) == "phd" or DOC_WORDS.search(caption or "")):
+        return False                                        # a file in another topic: as before
+    data = tg.download(file_id)
+    with _typing(tg):
+        kind, sure = documents.classify(agent, name, caption, data)
+    kind, path = documents.save(agent.cfg, name, data, kind=kind)
+    shown = path.name.split("__", 1)[1]
+    ask = "" if sure and kind != "other" else ("\nI'm not sure about this one: reply to this message with what it is "
+                                               "(e.g. \"bachelor diploma\").")
+    tg.send_styled("Documents", icon="📎", intro=Html(f"Saved as <b>{documents.label(kind)}</b>: {esc(shown)}{ask}"),
+                   footer="Wrong? Reply to this message with what it is. /docs lists them")
     return True
 
 

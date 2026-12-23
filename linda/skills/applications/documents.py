@@ -39,9 +39,44 @@ def kind_of(name, caption=""):
     return "other"
 
 
-def save(cfg, name, data, caption=""):
+def first_page(name, data):
+    """Text of a PDF's first page ('' for a scan, an image or a Word file it cannot read)."""
+    if not name.lower().endswith(".pdf"):
+        return ""
+    try:
+        import io
+        from pypdf import PdfReader
+        return (PdfReader(io.BytesIO(data)).pages[0].extract_text() or "").strip()[:2000]
+    except Exception:
+        return ""
+
+
+CLASSIFY = ("You sort one application document of the user (a PhD / job applicant). Decide its kind from its file "
+            "name, the words he wrote with it, and the text of its first page (empty for a scan). Kinds:\n{kinds}\n"
+            'Return ONLY JSON {{"kind": "<one kind>", "sure": true or false}}. sure = false when the level '
+            "(bachelor's or master's) or the kind is only a guess (for example a scan whose name says only "
+            "'diploma'). A Russian 'Prilozhenie k diplomu' / diploma annex with grades is a transcript.")
+
+
+def classify(agent, name, caption="", data=b""):
+    """-> (kind, sure). The AI reads the file name, the caption and the first page; the word list is the fallback."""
+    from linda.channels.telegram.common import llm_text
+    from linda.channels.telegram.common import _json_obj
+    page = first_page(name, data)
+    kinds = "\n".join(f"{k}: {v[0]}" for k, v in KINDS.items()) + "\nother: something else"
+    raw = llm_text(agent, CLASSIFY.format(kinds=kinds),
+                   f"FILE NAME: {name}\nHE WROTE: {caption or '(nothing)'}\nFIRST PAGE:\n{page or '(no text: a scan)'}",
+                   temp=0, task="scoring")
+    obj = _json_obj(raw) or {}
+    kind = str(obj.get("kind") or "").strip()
+    if kind in KINDS or kind == "other":
+        return kind, obj.get("sure") is True
+    return kind_of(name, caption), False
+
+
+def save(cfg, name, data, caption="", kind=None):
     """-> (kind, saved path). A single-file kind (CV, diploma...) replaces the old file."""
-    kind = kind_of(name, caption)
+    kind = kind or kind_of(name, caption)
     d = folder(cfg)
     several = KINDS.get(kind, ("", "", True))[2]
     if not several:
@@ -51,6 +86,23 @@ def save(cfg, name, data, caption=""):
     f = d / f"{kind}__{safe}"
     f.write_bytes(data)
     return kind, f
+
+
+def refile(cfg, filename, kind):
+    """Moves a stored file to another kind (your correction). -> new path or None."""
+    d = folder(cfg)
+    src = next((f for f in d.glob("*__*") if f.name.split("__", 1)[1].lower() == filename.lower()), None)
+    if src is None:
+        return None
+    data = src.read_bytes()
+    src.unlink()
+    return save(cfg, filename, data, kind=kind)[1]
+
+
+def find_names(cfg, text):
+    """Stored file names mentioned in a message."""
+    low = (text or "").lower()
+    return [f.name.split("__", 1)[1] for f in folder(cfg).glob("*__*") if f.name.split("__", 1)[1].lower() in low]
 
 
 def listing(cfg):

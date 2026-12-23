@@ -27,6 +27,22 @@ assert [p.name for p in items["cv"]] == ["cv__CV_new.pdf"] and len(items["certif
 assert D.summary(cfg)[0].startswith("• Certificate") or any(x.startswith("• CV: CV_new.pdf") for x in D.summary(cfg))
 assert D.is_document("a.PDF") and not D.is_document("game.pgn")
 
+# ---- the AI files a document from its name, caption and first page; a correction refiles it
+import linda.channels.telegram.common as common  # noqa: E402
+seen = []
+common.llm_text = lambda agent, system, user, temp=0.2, **kw: (seen.append(user), '{"kind": "bachelor_diploma", "sure": false}')[1]
+A0 = type("A0", (), {"cfg": cfg})()
+assert D.classify(A0, "diploma-translate-color.pdf", "My transcripts bachelors and masters degree", b"") == (
+    "bachelor_diploma", False)
+assert "HE WROTE: My transcripts" in seen[-1] and "(no text: a scan)" in seen[-1]
+common.llm_text = lambda agent, system, user, temp=0.2, **kw: '{"kind": "nonsense"}'
+assert D.classify(A0, "IELTS.pdf")[0] == "language"                                  # unknown answer: the word list
+D.save(cfg, "diploma-translate-color.pdf", b"scan", kind="master_diploma")
+assert D.find_names(cfg, "diploma-translate-color.pdf is my BACHELOR diploma") == ["diploma-translate-color.pdf"]
+D.refile(cfg, "diploma-translate-color.pdf", "bachelor_diploma")
+assert [p.name for p in D.listing(cfg)["bachelor_diploma"]] == ["bachelor_diploma__diploma-translate-color.pdf"]
+assert "master_diploma" not in D.listing(cfg)
+
 # ---- the address applications go to (not no-reply / privacy ones)
 ad = ("Questions: contact prof.x@ntnu.no. Please send your application (CV, transcripts) to jobs@akva.no. "
       "Privacy: gdpr@akva.no. Automatic mail from noreply@jobbnorge.no.")
