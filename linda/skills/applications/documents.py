@@ -15,7 +15,9 @@ KINDS = {
     "diploma_supplement": ("Diploma supplement", r"supplement", True),
     "language": ("Language certificate", r"ielts|toefl|cambridge|duolingo|english certificate|language certificate", True),
     "thesis": ("Master's thesis", r"thesis|dissertation|rusimulbench", False),
-    "publication": ("Publication", r"paper|publication|article|proceedings", True),
+    "publication_list": ("List of publications", r"(list of|my) publications|publication list|publications list|"
+                                                  r"publications_", False),
+    "publication": ("Publication (a paper)", r"paper|publication|article|proceedings", True),
     "recommendation": ("Recommendation letter", r"recommendation|reference letter|referee|empfehlung", True),
     "passport": ("Passport", r"passport|pasport", False),
     "certificate": ("Certificate", r"certificate|sertifikat|award|course", True),
@@ -55,7 +57,8 @@ CLASSIFY = ("You sort one application document of the user (a PhD / job applican
             "name, the words he wrote with it, and the text of its first page (empty for a scan). Kinds:\n{kinds}\n"
             'Return ONLY JSON {{"kind": "<one kind>", "sure": true or false}}. sure = false when the level '
             "(bachelor's or master's) or the kind is only a guess (for example a scan whose name says only "
-            "'diploma'). A Russian 'Prilozhenie k diplomu' / diploma annex with grades is a transcript.")
+            "'diploma'). A Russian 'Prilozhenie k diplomu' / diploma annex with grades is a transcript. A list of several "
+            "publications is publication_list; one paper or article is publication.")
 
 
 def classify(agent, name, caption="", data=b""):
