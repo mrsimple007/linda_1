@@ -363,4 +363,22 @@ try:
     raise AssertionError("should refuse")
 except phd.InputProblem as e:                                                   # told to the user, not silenced
     assert "/letter 117" in str(e)
+# ---- free words go to the AI (exact forms never do)
+asked = []
+phd._llm = lambda agent, system, user, temp=0.1: (asked.append(user), "norway 3")[1]
+phd.deadlines = lambda cfg, n=5, **k: [{"tab": "Norway", "row": 3, "uni": "AKVA group", "title": "LLM-operatør"}]
+phd._rows_or_empty = lambda cfg, tab: []
+
+
+class Ag:
+    cfg = {}
+
+
+assert phd._ai_what(Ag(), "the AKVA one") == "norway 3" and "norway 3 | AKVA group | LLM-operatør" in asked[-1]
+n = len(asked)
+assert phd._ai_what(Ag(), "norway 3") == "norway 3" and phd._ai_what(Ag(), "117") == "117"
+assert phd._ai_what(Ag(), "https://www.jobbnorge.no/en/available-jobs/job/311698").startswith("https")
+assert len(asked) == n                                                          # no AI call for exact forms
+phd._llm = lambda agent, system, user, temp=0.1: "NONE"
+assert phd._ai_what(Ag(), "something random") == "something random"            # not sure: left as typed
 print("all phd tests passed")

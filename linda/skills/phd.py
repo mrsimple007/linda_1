@@ -301,6 +301,33 @@ def result_parts(cfg, m):
             parse_day(m["day"]) if m["day"] else None)
 
 
+def ai_ref(agent, text):
+    """Free words for a position ('the AKVA one', 'spain msca', 'bosch phd') -> (tab, row), by the AI, from the
+    positions in the sheets (open ones + the newest finds). None when it is not sure. Exact forms ('117',
+    'norway 3') never get here: parse_ref reads them without any AI."""
+    cfg = agent.cfg
+    lines = []
+    try:
+        for x in deadlines(cfg, n=40):
+            lines.append(f"{ref_arg(cfg, (x['tab'], x['row']))} | {x['uni']} | {x['title'][:90]}")
+        for n, tab in list(tabs(cfg).items())[1:]:
+            rows = _rows_or_empty(cfg, tab)
+            for i in range(max(2, len(rows) - 30), len(rows) + 1):
+                r = rows[i - 1]
+                if r[0].strip():
+                    lines.append(f"{ref_arg(cfg, (tab, i))} | {r[1][:30]} | {r[0][:90]}")
+    except Exception as e:
+        print("[phd] ai_ref rows:", repr(e)[:120])
+    if not lines:
+        return None
+    raw = _llm(agent, "The user means ONE position from this list (row reference | employer | title). Answer with "
+                      "ONLY its row reference exactly as written in the list, or NONE if it is not clear.",
+               "POSITIONS:\n" + "\n".join(dict.fromkeys(lines)) + f"\n\nTHE USER WROTE: {text}", temp=0)
+    ref = parse_ref(cfg, (raw or "").strip().splitlines()[0] if raw else "")
+    print(f"[phd] ai_ref {text!r} -> {ref}")
+    return ref
+
+
 def find_row(rows, what):
     """Sheet row (1-based) of a Jobbnorge / EURAXESS id or link, else None."""
     m = re.search(r"(\d{5,7})", what or "")
@@ -907,7 +934,7 @@ PREP_SYS = (
 def write_prep(agent, what):
     """An interview prep sheet (.docx) for a sheet row, link or pasted ad. -> {"path", "title", "uni", "link"}."""
     cfg = agent.cfg
-    title, employer, text, ref, link, deadline, info = resolve(cfg, what)
+    title, employer, text, ref, link, deadline, info = resolve(cfg, _ai_what(agent, what))
     position = f"POSITION: {title}\nEMPLOYER: {employer or 'see the ad'}\nLINK: {link}"
     raw, _ = _strong(agent, PREP_SYS.format(ctx=context(cfg, "2", "8")), f"{position}\n\nFULL AD:\n{text[:9000]}",
                      temp=0.3)
@@ -954,8 +981,18 @@ def example(cfg, kind):
             + "\n---\n")
 
 
+def _ai_what(agent, what):
+    """What /letter or /prep got: kept when the patterns read it (a row, a link, a pasted ad), else the AI's row."""
+    w = what.strip()
+    if parse_ref(agent.cfg, w) or len(w) > 400 or re.search(r"https?://|\b\d{5,7}\b", w):
+        return w
+    ref = ai_ref(agent, w)
+    return ref_arg(agent.cfg, ref) if ref else w
+
+
 def write_letter(agent, what):
     cfg = agent.cfg
+    what = _ai_what(agent, what)
     title, employer, text, ref, link, deadline, info = resolve(cfg, what)
     kind = "Job" if info.lower().startswith("job") or (not info and kind_of(title) == "Job" and
                                                        ML_TITLE.search(title)) else "PhD"
@@ -1185,7 +1222,7 @@ def _command(agent, tg, rest, region="norway"):
 
         def job():
             r = write_letter(agent, what)
-            row = letter_row(agent.cfg, what)
+            row = letter_row(agent.cfg, _ai_what(agent, what))
             remember_letter(getattr(agent, "store", None), row)
             tg.send_file(str(r["path"]), caption=letter_caption(r))   # only the .docx: the checks go to the log
             print("[phd] letter checks:", "; ".join(r["mismatch"] + r["check"])[:1500])
@@ -1199,15 +1236,22 @@ def _command(agent, tg, rest, region="norway"):
             return tg.send_styled("Interview prep", icon="🎯", intro="Write it like: /prep norway 3")
         return send_prep(agent, tg, what)
     if sub == "result":                                   # /result norway 3 interview
-        m = RESULT_MSG.match(" ".join(words[1:]))
+        arg = " ".join(words[1:])
+        m = RESULT_MSG.match(arg)
         ref, result, day = result_parts(agent.cfg, m) if m else (None, None, None)
+        if not m:                                         # "/result bosch phd interview": the AI finds the row
+            w = re.search(r"\b(" + _RW + r")\b", arg, re.I)
+            if w:
+                result = result_of(w[1])
+                ref = ai_ref(agent, (arg[:w.start()] + arg[w.end():]).strip())
         if not (ref and result):
             return tg.send_styled("Result", icon="🎓", intro="Write it like: /result norway 3 interview 20.12 (or "
                                                             "rejected, offer, task; the date of the email, today "
                                                             "when left out)")
         return mark_result(agent, tg, ref, result, day)
     if sub in ("applied", "apply", "done"):
-        row = parse_ref(agent.cfg, " ".join(words[1:])) if len(words) > 1 else \
+        arg = " ".join(words[1:])
+        row = (parse_ref(agent.cfg, arg) or ai_ref(agent, arg)) if arg else \
             last_letter(getattr(agent, "store", None), cfg=agent.cfg)
         return mark(agent, tg, row)
     n = 5
