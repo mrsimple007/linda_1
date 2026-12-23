@@ -428,6 +428,9 @@ def start_telegram(agent, tg):
 
 def on_telegram_button(agent, tg, data, chat_id, message_id):
     """A button you pressed (only yours reach here). -> the short notice Telegram shows."""
+    if data.startswith("nz:"):                              # a check-in: done / later / letter / applied
+        from linda.skills import proactive
+        return proactive.nudge_button(agent, tg, data, chat_id, message_id)
     if data.startswith("em:"):                              # application email: approve / draft / decline
         from linda.skills import phd
         return phd.email_button(agent, tg, data, chat_id, message_id)

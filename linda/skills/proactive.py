@@ -6,13 +6,13 @@ Settings (config.yaml `proactive`, all optional):
   remind_within_days: 7         list every task due within this many days (today included)
   overdue_days: 3               keep reminding about an overdue task for this many days
   phd_days: 10                  PhD positions (sheet rows without a status) whose deadline is this close
-  checkins: [1, 4]              check-ins a day (random count in this range, at random moments; [0, 0] = off)
-  checkin_hours: [10, 21.5]     the part of the day they may come in
+  checkins: [3, 5]              check-ins a day (random count in this range, at random moments; [0, 0] = off)
+  checkin_hours: [9, 22]        the part of the day they may come in
   client_idle_days: 7           a client with no progress for this long is listed in the follow-ups
   review_finance: false         add money in / out to the weekly review (finance is PIN-protected in chat)"""
 import datetime, html, pathlib, re, sqlite3, time
 
-DEFAULTS = {"remind_within_days": 7, "overdue_days": 3, "phd_days": 10, "checkins": [1, 4], "checkin_hours": [10, 21.5], "client_idle_days": 7, "review_finance": False}
+DEFAULTS = {"remind_within_days": 7, "overdue_days": 3, "phd_days": 10, "checkins": [3, 5], "checkin_hours": [9, 22], "client_idle_days": 7, "review_finance": False}
 WEEK_KEY = "weekly_plans_until"        # store key: until when a reply counts as next week's plans
 WEEK_HINT = ("The user is answering the weekly review question 'what matters most next week'. Each plan they list "
              "is a NEW task (task_add, one call per plan; due only if they name a day). Never re-add an open task.")
@@ -384,6 +384,8 @@ NUDGE_SYSTEM = (
     "(for example 'Random thought:', 'Hey, remember', 'I was looking through your notes and'). Plain text, no "
     "greeting, no list, no emoji, nothing that is not in the item.")
 NUDGE_SEEN_DAYS = 14
+LATER_DAYS = 3                                                 # "Later": the item comes back after this
+WEIGHT = {"phd": 3, "task": 3}                                 # how often a kind is picked, against 1 for the rest
 SECRET = re.compile(r"pass(word|wd|code)?\b|parol|пароль|\bpin\b|token|api[ _-]?key|secret|login|card number|"
                     r"karta raqam|cvv|\b\d{12,19}\b", re.I)          # never shown in a check-in (it may go to a group)
 
@@ -394,7 +396,8 @@ def nudge_candidates(agent, today=None):
     out = []
     for r in agent.store.q("SELECT id, title, due, created FROM tasks WHERE status='open'"):
         made = datetime.date.fromtimestamp(r[3]) if r[3] else None
-        out.append((f"task:{r[0]}", "open task", r[1], made, f"due {r[2]}" if r[2] else "no due date"))
+        out.append((f"task:{r[0]}", "open task", r[1], made, f"due {r[2]}" if r[2] else "no due date",
+                    {"id": r[0], "due": r[2]}))
     for which, kind in (("ideas", "idea"), ("goals", "goal")):
         for title, added, status in _entries(agent, which):
             out.append((f"{which}:{title.lower()}", kind, title, added, f"status {status}"))
@@ -402,9 +405,12 @@ def nudge_candidates(agent, today=None):
     for r in index.items(agent, "area"):                      # "Areas worth exploring" in ideas.md
         out.append((f"area:{r['title'][:60].lower()}", f"area you wanted to explore ({r['section']})", r["title"],
                     None, "an interest area, not a task"))
+    open_by = {}
+    for r in index.items(agent, "project_idea", active=True):
+        open_by[r["project"]] = open_by.get(r["project"], 0) + 1
     for r in index.items(agent, "project_idea", active=True):
         out.append((f"pidea:{r['project']}:{r['title'][:60].lower()}", f"idea for {r['project']}", r["title"],
-                    index.added_date(r), "not done yet"))
+                    index.added_date(r), "not done yet", {"project": r["project"], "open": open_by[r["project"]]}))
     try:
         for r in agent.store.q("SELECT id, title, status, added FROM songs WHERE status IN ('learning','polishing')"):
             d = datetime.date.fromtimestamp(r[3]) if r[3] else None
@@ -432,9 +438,16 @@ def nudge_candidates(agent, today=None):
         for h in re.findall(r"(?m)^#{2,3}\s+(.+?)\s*$", f.read_text(encoding="utf-8"))[:40]:
             out.append((f"ref:{f.stem}:{h[:50].lower()}", f"part of your notes '{f.stem}'", h, None,
                         "something he wrote down to learn or keep"))
-    for line in _phd_lines(agent, today, 21):
-        title = re.sub(r"<[^>]+>", "", line).replace("• Apply: ", "")[:160]
-        out.append((f"phd:{title[:60].lower()}", "PhD position to apply for", title, None, "deadline soon"))
+    try:                                                       # positions to apply for, deadline within 21 days
+        from linda.skills import phd
+        if (agent.cfg.get("phd") or {}).get("spreadsheet_id"):
+            for x in phd.deadlines(agent.cfg, n=50, today=today):
+                if (x["date"] - today).days <= 21:
+                    out.append((f"phd:{x['title'][:60].lower()}", "PhD position to apply for", x["title"], None,
+                                "deadline soon", {"ref": phd.ref_arg(agent.cfg, (x["tab"], x["row"])),
+                                                  "date": str(x["date"]), "uni": x["uni"], "link": x["link"]}))
+    except Exception as e:
+        print("[proactive phd]", repr(e)[:120])
     return out
 
 
@@ -458,7 +471,8 @@ def pick_nudge(agent, today=None, rng=None):
     if not fresh:
         return None
     group = lambda c: c[0].split(":")[0]                  # task / ideas / goals / pidea / song / client / phd
-    kind = rng.choice(sorted({group(c) for c in fresh}))
+    kinds = sorted({group(c) for c in fresh})
+    kind = rng.choices(kinds, weights=[WEIGHT.get(k, 1) for k in kinds])[0]   # deadlines and tasks come more often
     c = rng.choice([c for c in fresh if group(c) == kind])
     seen[c[0]] = str(today)
     agent.store.set("nudge:seen", _json.dumps(seen))
@@ -467,7 +481,7 @@ def pick_nudge(agent, today=None, rng=None):
 
 def nudge_text(agent, c, today=None):
     today = today or datetime.date.today()
-    key, kind, text, d, detail = c
+    key, kind, text, d, detail = c[:5]
     when = f"{d:%d %B %Y} ({(today - d).days} days ago)" if d else "date not recorded"
     try:
         from linda.channels.telegram.common import llm_text
@@ -521,19 +535,121 @@ def nudge_due(cfg, store, now, rng=None):
     return late <= 2 * 3600
 
 
+def _extra(c):
+    return c[5] if len(c) > 5 else {}
+
+
+def _ago(d, today):
+    if not d:
+        return ""
+    n = (today - d).days
+    return "today" if n == 0 else "yesterday" if n == 1 else f"{d.day} {d:%b}, {n} days ago"
+
+
+def render(c, today=None):
+    """One check-in as (html, buttons). Plain templates: they never wait for a busy AI model."""
+    from linda.skills.phd import when
+    today = today or datetime.date.today()
+    key, kind, text, d, detail = c[:5]
+    x = _extra(c)
+    group = key.split(":")[0]
+    if group == "phd":
+        dl = datetime.date.fromisoformat(x["date"])
+        html = (f"⏰ <b>You have to apply for {_esc(text[:110])}</b>" + (f" ({_esc(x['uni'])})" if x.get("uni") else "")
+                + f"\n📅 Deadline: {dl.day} {dl:%b} ({when(dl, today)})"
+                + (f"\n🔗 {_esc(x['link'])}" if x.get("link") else ""))
+        return html, [[("✍️ Write the letter", "nz:letter"), ("✅ Applied", "nz:applied")], [("⏰ Later", "nz:later")]]
+    if group == "task":
+        due = x.get("due")
+        late = due and due < str(today)
+        when_txt = (f"\n⚠️ It was due {datetime.date.fromisoformat(due):%d %b}" if late else
+                    f"\n📅 Due {datetime.date.fromisoformat(due):%a %d %b}" if due else "")
+        html = (f"📌 <b>You had to do this task:</b>\n• {_esc(text)}{when_txt}"
+                + (f"\n<i>You wrote it {_ago(d, today)}.</i>" if d and d != today else "") + "\n\nDon't forget about it.")
+        return html, [[("✅ Done", "nz:done"), ("⏰ Later", "nz:later")]]
+    if group == "pidea":
+        html = (f"💡 <b>You had this idea. Do you remember it?</b>\n🚀 {_esc(x.get('project', ''))} "
+                f"({x.get('open', 1)} open)\n• {_esc(text)}" + (f"\n<i>Written {_ago(d, today)}.</i>" if d else ""))
+        return html, [[("👍 Got it", "nz:ok"), ("⏰ Later", "nz:later")]]
+    if group == "ideas":
+        html = f"💡 <b>You had this idea. Do you remember it?</b>\n• {_esc(text)} <i>({_esc(detail.replace('status ', ''))})</i>" \
+               + (f"\n<i>Written {_ago(d, today)}.</i>" if d else "") + "\n\nWhat is one small next step?"
+        return html, [[("👍 Got it", "nz:ok"), ("⏰ Later", "nz:later")]]
+    if group == "goals":
+        html = f"🎯 <b>Your goal:</b> {_esc(text)}\n\nWhat is one step toward it today?"
+        return html, [[("👍 On it", "nz:ok"), ("⏰ Later", "nz:later")]]
+    if group == "song":
+        html = f"🎹 <b>You are {_esc(kind.replace('song you are ', ''))}:</b> {_esc(text)}\n\nPlay it today, even 10 minutes?"
+        return html, [[("👍 Will do", "nz:ok"), ("⏰ Later", "nz:later")]]
+    if group == "client":
+        html = f"🤝 <b>Client {_esc(text)}</b>" + (f"\n{_esc(detail)}" if detail and detail != "no notes" else "") \
+               + "\n\nAnything to follow up?"
+        return html, [[("👍 Checked", "nz:ok"), ("⏰ Later", "nz:later")]]
+    if group == "area":
+        html = f"🧭 <b>Something you wanted to explore:</b>\n• {_esc(text)}\n<i>{_esc(kind.split('(')[-1].rstrip(')'))}</i>"
+        return html, [[("👍 Got it", "nz:ok"), ("⏰ Later", "nz:later")]]
+    head = {"note": "🧠 <b>You saved this note:</b>", "ref": "📚 <b>From your notes:</b>"}.get(group, "👀 <b>Remember this?</b>")
+    html = f"{head}\n• {_esc(text[:300])}" + (f"\n<i>Saved {_ago(d, today)}.</i>" if d else "")
+    return html, [[("👍 Got it", "nz:ok"), ("⏰ Later", "nz:later")]]
+
+
 def send_nudge(agent, tg=None):
+    """One check-in: to the Reminders topic (text) and to your private chat (with buttons)."""
+    import json as _json
+    import time as _time
     tg = tg or _tg(agent)
     c = pick_nudge(agent)
     if tg is None or c is None:
         return True
-    icon = {"open task": "✅", "idea": "💡", "goal": "🎯", "client": "🤝", "PhD position to apply for": "🎓",
-            "note you saved": "🧠"}.get(c[1], "🎹" if c[1].startswith("song") else "🚀" if c[1].startswith("idea for")
-                                       else "📚" if c[1].startswith("part of") else "🧭" if c[1].startswith("area")
-                                       else "👀")
-    import random
-    title = random.choice(("Hey, remember this?", "Random check", "Just noticed", "Quick question", "Looking back"))
-    row = re.search(r"\b((?:Sheet2 )?row \d+)", c[2]) if c[0].startswith("phd:") else None
-    foot = (f"Reply /phd letter and I write the motivation letter ({row[1]})." if row else
-            "Reply here: done, later, or what you did.")
-    tg.send_styled(title, [("", [_esc(nudge_text(agent, c))])], icon=icon, footer=foot)
+    html, buttons = render(c)
+    from linda.channels.telegram.telegram import Html, only, topic
+    with topic(tg, "reminders"), only("group"):
+        tg.send_styled("Reminder", icon="🔔", intro=Html(html))
+    nid = format(int(_time.time() * 1000) % 0xFFFFFFFF, "x")
+    agent.store.set(f"nudge:item:{nid}", _json.dumps({"key": c[0], "text": c[2][:200], "extra": _extra(c)}))
+    if hasattr(tg, "send_buttons"):
+        tg.send_buttons(html, [[(t, f"{d}:{nid}") for t, d in row] for row in buttons])
+    else:
+        with only("private"):
+            tg.send_styled("Reminder", icon="🔔", intro=Html(html))
     return True
+
+
+def nudge_button(agent, tg, data, chat_id, message_id):
+    """A button on a check-in. -> the short notice Telegram shows."""
+    import json as _json
+    try:
+        _, act, nid = data.split(":", 2)
+    except ValueError:
+        return ""
+    item = _json.loads(agent.store.get(f"nudge:item:{nid}") or "null")
+    if not item:
+        tg.edit_message(chat_id, message_id, "This reminder is old: nothing to do.")
+        return "Old"
+    text, x, today = _esc(item["text"]), item.get("extra") or {}, datetime.date.today()
+    if act == "later":                                    # back in LATER_DAYS days
+        seen = _json.loads(agent.store.get("nudge:seen") or "{}")
+        seen[item["key"]] = str(today - datetime.timedelta(days=NUDGE_SEEN_DAYS - LATER_DAYS))
+        agent.store.set("nudge:seen", _json.dumps(seen))
+        tg.edit_message(chat_id, message_id, f"⏰ Later: <b>{text}</b> comes back in {LATER_DAYS} days.")
+        return "Later"
+    if act == "done" and x.get("id"):
+        db = agent.store.db
+        db.execute("UPDATE tasks SET status = 'done', done_ts = ? WHERE id = ? AND status = 'open'",
+                   (datetime.datetime.now().timestamp(), x["id"]))
+        db.commit()
+        try:
+            from linda.tools.tasks import sync_tasks_md
+            sync_tasks_md(agent)
+        except Exception as e:
+            print("[nudge] tasks.md:", repr(e)[:100])
+        tg.edit_message(chat_id, message_id, f"✅ Done: <b>{text}</b>. Well done!")
+        return "Done"
+    if act in ("letter", "applied") and x.get("ref"):
+        from linda.skills import phd
+        tg.edit_message(chat_id, message_id, (f"✍️ Writing the letter for <b>{text}</b>…" if act == "letter"
+                                              else f"✅ Marking <b>{text}</b> as applied…"))
+        phd.telegram_command(agent, tg, f"{act} {x['ref']}")
+        return "On it"
+    tg.edit_message(chat_id, message_id, f"👍 <b>{text}</b>")
+    return "Noted"

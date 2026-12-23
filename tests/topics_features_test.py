@@ -112,7 +112,7 @@ for seed in range(30):
     st = Store()
     plan = proactive.nudge_plan({}, st, today, random.Random(seed))
     mins = [int(t[:2]) * 60 + int(t[3:]) for t in plan["at"]]
-    assert 1 <= len(mins) <= 4 and all(600 <= m <= 1290 for m in mins), plan
+    assert 3 <= len(mins) <= 5 and all(540 <= m <= 1320 for m in mins), plan     # 3-5 a day, 09:00-22:00
     assert all(b - a >= 75 for a, b in zip(mins, mins[1:])), plan
     assert proactive.nudge_plan({}, st, today) == plan                           # kept for the whole day
 st = Store()
@@ -146,4 +146,45 @@ assert I("project_add") == "projects"
 assert [t for t, _, _ in proactive._entries(a, "ideas")] == ["Edited by hand"]
 (tmp / "ideas.md").unlink()
 assert "LingoMatch" in [t for t, _, _ in proactive._entries(a, "ideas")]           # no main file: the copy
+# ---- the pro check-ins: plain templates with buttons; Later brings it back in 3 days; Done closes the task
+html, buttons = proactive.render(c["task:1"], today)
+assert "You had to do this task:" in html and "Call Aziz" in html and "Don't forget about it." in html
+assert [d for row in buttons for _, d in row] == ["nz:done", "nz:later"]
+phd_c = ("phd:akva", "PhD position to apply for", "LLM-operatør", None, "deadline soon",
+         {"ref": "norway 3", "date": "2027-01-03", "uni": "AKVA group", "link": "https://x"})
+html, buttons = proactive.render(phd_c, today)
+assert "You have to apply for LLM-operatør</b> (AKVA group)" in html and "3 Jan (in 12 days)" in html
+assert [d for row in buttons for _, d in row] == ["nz:letter", "nz:applied", "nz:later"]
+pi = ("pidea:simple-slides-bot:x", "idea for simple-slides-bot", "Finance sheets connection", None, "",
+      {"project": "simple-slides-bot", "open": 1})
+assert "You had this idea. Do you remember it?" in proactive.render(pi, today)[0]
+
+
+class TG:
+    def __init__(self):
+        self.sent, self.buttons, self.edits = [], [], []
+
+    def send_styled(self, title, sections=(), footer="", icon="", intro=""):
+        self.sent.append((T.current_topic(), str(intro)))
+
+    def send_buttons(self, html, buttons, chat_id=None):
+        self.buttons.append((html, buttons))
+
+    def edit_message(self, chat, mid, text):
+        self.edits.append(text)
+
+
+tg = TG()
+a.store.kv.pop("nudge:seen", None)
+proactive.pick_nudge = lambda agent: c["task:1"]
+proactive.send_nudge(a, tg)
+assert tg.sent[0][0] == "reminders" and "Call Aziz" in tg.sent[0][1]                  # the Reminders topic
+data = tg.buttons[0][1][0][0][1]
+assert data.startswith("nz:done:") and "Call Aziz" in tg.buttons[0][0]               # private, with buttons
+assert proactive.nudge_button(a, tg, data, 1, 1) == "Done"
+assert a.store.q("SELECT status FROM tasks WHERE title = 'Call Aziz'") == [("done",)]
+later = data.replace("nz:done", "nz:later")
+assert proactive.nudge_button(a, tg, later, 1, 1) == "Later" and "comes back in 3 days" in tg.edits[-1]
+seen = json.loads(a.store.kv["nudge:seen"])
+assert (datetime.date.today() - datetime.date.fromisoformat(seen["task:1"])).days == proactive.NUDGE_SEEN_DAYS - proactive.LATER_DAYS
 print("all topic feature tests passed")
