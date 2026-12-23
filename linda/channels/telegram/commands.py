@@ -204,6 +204,66 @@ def _projects_list(agent, tg):
                                                                             "\"add LingoMatch to projects\"")
 
 
+def _payments(agent, tg, rest):
+    """/payments [month]: the bots' payments of the month into my_finance; /payments undo takes it back."""
+    import calendar
+    from linda.business import bot_payments as B
+    from linda.channels.telegram.telegram import Html, topic
+    with topic(tg, "finance"):
+        if getattr(agent, "finance", None) is None:
+            return tg.send_styled("Bot payments", icon="💰", intro="Finance is not set up.")
+        if rest.strip().lower() == "undo":
+            return tg.send_styled("Bot payments", icon="↩️", intro=B.undo(agent))
+        ym = B.month_of(rest)
+        if ym is None:
+            return tg.send_styled("Bot payments", icon="💰", intro="Which month? /payments, /payments november, "
+                                                                  "/payments last month")
+        sums = B.totals(agent, *ym)
+        changes = {c["name"]: c for c in B.update_sheet(agent, *ym, sums)}
+        lines = []
+        for name, n, uzs in sums:
+            c = changes.get(B.row_name(name))
+            what = ("added a new row" if c and c["new"] else f"row {c['row']}: {B.fmt(c['before'])} → {B.fmt(uzs)}"
+                    if c else "already right in the sheet")
+            lines.append(f"• <b>{esc(name)}</b>: {n} payments · {B.fmt(uzs)} UZS <i>({what})</i>")
+        title = f"Bot payments · {calendar.month_name[ym[1]]} {ym[0]}"
+        return tg.send_styled(title, [("", lines)], icon="💰", intro=Html("Updated in <b>my_finance</b>." if changes
+                                                                         else "Nothing to change in my_finance."),
+                              footer="/payments undo puts the old numbers back" if changes else "")
+
+
+def _inbox(agent, tg, rest):
+    """/inbox: read new application emails now; /inbox undo: take back the last change made from an email."""
+    import threading
+    from linda.skills import inbox
+    from linda.channels.telegram.telegram import only, restore, snapshot, topic
+    if rest.strip().lower() == "undo":
+        with topic(tg, "phd"):
+            return tg.send_styled("From your email", icon="↩️", intro=inbox.undo(agent))
+    if not inbox.configured():
+        with only("private"):
+            return tg.send_styled("Inbox", icon="📬", intro="Not set up yet. Add GMAIL_ADDRESS and GMAIL_APP_PASSWORD "
+                                  "to Linda's .env (Google Account → Security → 2-Step Verification → App passwords), "
+                                  "then restart me.")
+    where = snapshot()
+
+    def run():
+        with restore(where):
+            try:
+                n = inbox.check(agent, tg)
+            except Exception as e:
+                print("[inbox]", repr(e)[:200])
+                from linda import health
+                health.record(agent, "inbox", e)
+                with only("private"):
+                    tg.send_styled("Inbox", icon="📬", intro=f"I couldn't read the mailbox: {str(e)[:150]}")
+                return
+            if not n:
+                with only("private"):
+                    tg.send_styled("Inbox", icon="📬", intro="No new replies about your applications.")
+    threading.Thread(target=run, daemon=True).start()
+
+
 def _notes_command(agent, tg, rest):
     """/notes: every quick note in full + the reference files. /notes <name>: that file in full."""
     if rest:
@@ -242,7 +302,7 @@ CMD_TOPIC = {"norway": "phd", "phd": "phd", "germany": "phd", "letter": "phd", "
              "birthdays": "tasks", "review": "general", "goal": "goals", "goals": "goals", "idea": "ideas", "ideas": "ideas",
              "projects": "projects", "note": "notes",
              "notes": "notes", "memory": "notes", "journal": "notes", "profile": "notes", "summary": "finance",
-             "stats": "projects", "client": "clients", "clients": "clients", "client_undo": "clients",
+             "stats": "projects", "payments": "finance", "client": "clients", "clients": "clients", "client_undo": "clients",
              "followups": "clients", "chess": "chess", "puzzle": "chess", "songs": "music"}
 
 
@@ -337,6 +397,8 @@ def _command_in_topic(agent, tg, cmd, rest):
                               intro="" if lines else "No documents yet. Send your CV, diplomas and transcripts to me "
                                                      "as files, with a caption like \"my CV\" or \"master transcript\".",
                               footer="Remove one: /docs remove cv")
+    if cmd == "payments":
+        return _payments(agent, tg, rest)
     if cmd == "inbox":
         return _inbox(agent, tg, rest)
     if cmd == "status":

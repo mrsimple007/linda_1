@@ -30,7 +30,8 @@ COMMANDS = [("start", "Meet Linda"), ("today", "News, today's tasks and birthday
             ("prep", "Interview prep sheet: /prep norway 2"),
             ("inbox", "Read application replies from your email now (/inbox undo)"),
             ("email", "Application email as a Gmail draft: /email norway 3"),
-            ("docs", "Your application documents (CV, diplomas...)"), ("topics", "Group topics: where finance, PhD and task messages go"), ("topics_setup", "Create the missing group topics")]
+            ("docs", "Your application documents (CV, diplomas...)"),
+            ("payments", "Bot payments of the month into my_finance (/payments november)"), ("topics", "Group topics: where finance, PhD and task messages go"), ("topics_setup", "Create the missing group topics")]
 
 S = {
     "en": {"morning": "Good morning, {user}", "hello": "Hello, {user}", "intro": "Linda is here. Write me today's plans, one per line, and I'll save "

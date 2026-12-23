@@ -1,0 +1,117 @@
+"""/payments (linda/business/bot_payments.py), offline: fake bot databases, a fake my_finance sheet.
+Run: python tests/payments_test.py"""
+import datetime as dt
+import json
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from linda.business import bot_payments as B  # noqa: E402
+from linda.business.finance import FlatSheet, to_serial  # noqa: E402
+
+TODAY = dt.date(2026, 12, 23)
+assert B.month_of("", TODAY) == (2026, 12) and B.month_of("november", TODAY) == (2026, 11)
+assert B.month_of("last month", TODAY) == (2026, 11) and B.month_of("2026-09", TODAY) == (2026, 9)
+assert B.month_of("11", TODAY) == (2026, 11) and B.month_of("banana", TODAY) is None
+a, b = B.month_bounds_utc(2026, 12)                                               # Tashkent is UTC+5
+assert (a, b) == (dt.datetime(2026, 11, 30, 19), dt.datetime(2026, 12, 31, 19))
+cfg = {"bot_stats": {"timezone": "Asia/Tashkent", "bots": {
+    "quizzer": {"name": "Simple Quizzer", "weekly": {"payments": "quiz_payments_history", "paid_filter": "status = 'completed'"}},
+    "slides": {"name": "Simple Slides", "weekly": {"payments": "payments_history",
+                                                   "paid_filter": "status = 'completed' and payment_type <> 'referral_bonus'"}},
+    "bad": {"name": "x", "weekly": {"payments": "t; drop table x"}}}}}
+assert [x[0] for x in B.bots(cfg)] == ["quizzer", "slides"]                       # unsafe table names are left out
+asked = []
+
+
+def run(key, sql):
+    asked.append(sql)
+    return ["n", "uzs"], [(125, 2762500) if key == "quizzer" else (382, 4580880)]
+
+
+class Agent:
+    pass
+
+
+ag = Agent()
+ag.cfg = cfg
+sums = B.totals(ag, 2026, 12, run=run)
+assert sums == [("Simple Quizzer", 125, 2762500), ("Simple Slides", 382, 4580880)]
+assert "status = 'completed'" in asked[0] and "created_at >= '2026-11-30 19:00:00'" in asked[0]
+assert "referral_bonus" in asked[1]
+
+
+# ---- the sheet: the month's row is set to the total; a missing row is added; undo puts it back
+class API:
+    def __init__(self, rows):
+        self.rows = [list(r) for r in rows]
+
+    def _r(self, rng):
+        import re
+        m = re.search(r"!([A-D])(\d+)?(?::([A-D])(\d+)?)?", rng)
+        return m
+
+    def get(self, sid, rng, render=None):
+        m = self._r(rng)
+        if m[2] is None:
+            return [list(r) for r in self.rows]
+        r = int(m[2])
+        return [self.rows[r - 1][ord(m[1]) - 65:(ord(m[3]) - 64) if m[3] else ord(m[1]) - 64]] if r <= len(self.rows) else []
+
+    def update(self, sid, data):
+        for d in data:
+            m = self._r(d["range"])
+            r, c = int(m[2]), ord(m[1]) - 65
+            while len(self.rows) < r:
+                self.rows.append(["", "", "", ""])
+            for i, v in enumerate(d["values"][0]):
+                self.rows[r - 1][c + i] = v
+
+    def clear(self, sid, ranges):
+        for rng in ranges:
+            m = self._r(rng)
+            r = int(m[2])
+            c0, c1 = ord(m[1]) - 65, (ord(m[3]) - 64) if m[3] else ord(m[1]) - 64
+            for i in range(c0, c1):
+                self.rows[r - 1][i] = ""
+
+    def tab_info(self, sid, tab):
+        return 0, 1000
+
+    def batch(self, sid, reqs):
+        pass
+
+
+api = API([["Date", "Type", "Sum", "For what"],
+           [to_serial(dt.date(2026, 11, 30)), "Income", 3948000, "Simple Slides - payment"],
+           [to_serial(dt.date(2026, 12, 30)), "Income", 4226000, "Simple Slides - payment"],
+           [to_serial(dt.date(2026, 12, 5)), "Expense", 45000, "Kalit yasattirish"]])
+sheet = FlatSheet(api, {"id": "x", "tab": "Expences", "labels": {"income": "Income", "expense": "Expense"}})
+
+
+class Fin:
+    def _adapter(self, s):
+        return sheet
+
+    def sync(self):
+        pass
+
+
+class Store(dict):
+    def get(self, k):
+        return dict.get(self, k)
+
+    def set(self, k, v):
+        self[k] = v
+
+
+ag.finance, ag.store = Fin(), Store()
+ch = B.update_sheet(ag, 2026, 12, sums)
+assert ch == [{"name": "Simple Quizzer - payment", "row": 5, "before": None, "after": 2762500, "new": True},
+              {"name": "Simple Slides - payment", "row": 3, "before": 4226000, "after": 4580880, "new": False}], ch
+assert api.rows[2][2] == 4580880 and api.rows[1][2] == 3948000                   # November untouched
+assert api.rows[4] == [to_serial(dt.date(2026, 12, 31)), "Income", 2762500, "Simple Quizzer - payment"]
+assert B.update_sheet(ag, 2026, 12, sums) == []                                  # already right: nothing changes
+ag.store.set("payments:last", json.dumps({"changes": ch, "month": [2026, 12]}))
+assert B.undo(ag).startswith("↩️") and api.rows[2][2] == 4226000 and api.rows[4][3] == ""
+print("all payments tests passed")

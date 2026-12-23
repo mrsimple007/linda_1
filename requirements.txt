@@ -42,3 +42,6 @@ httpx>=0.28
 
 # --- optional, not installed by default
 # pywebview                  # python app_window.py: Linda in a native window instead of a browser tab
+
+# --- tests: tests/names_test.py
+pyflakes>=3.2
