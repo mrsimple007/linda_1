@@ -113,6 +113,14 @@ def _practice_log(agent, a, text):
     if day and day != str(datetime.date.today()):
         d = datetime.date.fromisoformat(day)
         agent.say({"en": f"(for {d:%d.%m.%Y})", "ru": f"(за {d:%d.%m.%Y})", "uz": f"({d:%d.%m.%Y} uchun)"}[agent.lang])
+    try:                                                       # the streak: days in a row with practice
+        from linda.skills import practice_stats
+        n = practice_stats.streak(agent.store)
+        if n >= 2:
+            agent.say({"en": f"🔥 {n} days in a row!", "ru": f"🔥 {n} дней подряд!",
+                       "uz": f"🔥 Ketma-ket {n} kun!"}.get(agent.lang, f"🔥 {n} days in a row!"))
+    except Exception as e:
+        print("[practice streak]", repr(e)[:100])
 
 
 def _practice_delete(agent, a, text):

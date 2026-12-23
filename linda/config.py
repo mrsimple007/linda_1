@@ -56,7 +56,8 @@ DEFAULTS = {
         {"id": "find_norway", "at": "08:00", "action": "find_norway", "days": ["mon"], "grace_h": 12},
         {"id": "find_germany", "at": "14:00", "action": "find_germany", "days": ["mon"], "grace_h": 8},
         {"id": "payments", "at": "23:30", "action": "payments", "grace_h": 20},
-        {"id": "whats_new", "at": "20:30", "action": "whats_new", "days": ["sun"], "grace_h": 24}],
+        {"id": "whats_new", "at": "20:30", "action": "whats_new", "days": ["sun"], "grace_h": 24},
+        {"id": "practice_week", "at": "19:30", "action": "practice_week", "days": ["sun"], "grace_h": 4}],
     "backup": {"dir": "", "keep_daily": 7, "keep_weekly": 4},   # dir "": iCloud Drive/Linda backups, else ~/LindaData/backups
     "birthdays": {"notify": True, "greeting_language": "uz"},
     "phd": {"spreadsheet_id": "", "tab": "Sheet1", "insert_above": "GRADUATE PROGRAMMS", "min_fit": 3},
@@ -89,7 +90,7 @@ JOB_ACTIONS = {"birthdays": "birthdays", "morning": "morning_briefing", "practic
                "client_followups": "client_followups", "weekly_review": "weekly_review",
                "chess_coach": "chess_coach", "backup": "backup", "nudge": "nudge",
                "find_norway": "find_norway", "find_germany": "find_germany", "payments": "payments",
-               "whats_new": "whats_new"}
+               "whats_new": "whats_new", "practice_week": "practice_week"}
 
 
 def _fix_schedule(jobs):
@@ -111,6 +112,8 @@ def _fix_schedule(jobs):
         out.append({"id": "backup", "at": "03:00", "action": "backup", "grace_h": 21})
     if not any(j["action"] == "payments" for j in out):     # the bots' payments into my_finance, nightly
         out.append({"id": "payments", "at": "23:30", "action": "payments", "grace_h": 20})
+    if not any(j["action"] == "practice_week" for j in out):    # the week's practice chart, Sundays
+        out.append({"id": "practice_week", "at": "19:30", "action": "practice_week", "days": ["sun"], "grace_h": 4})
     if not any(j["action"] == "whats_new" for j in out):    # Linda's "what's new", Sundays
         out.append({"id": "whats_new", "at": "20:30", "action": "whats_new", "days": ["sun"], "grace_h": 24})
     for region, at, grace in (("norway", "08:00", 12), ("germany", "14:00", 8)):   # weekly searches, Mondays

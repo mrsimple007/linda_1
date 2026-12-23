@@ -269,6 +269,11 @@ def weekly_review(agent, today=None):
     done = _done_tasks(agent, start, end)
     lines = [f"• {_esc(t)}" for t in done[:12]] + ([f"<i>…and {len(done) - 12} more</i>"] if len(done) > 12 else [])
     sections.append((f"✅ Done ({len(done)})", lines or ["<i>No tasks closed this week.</i>"]))
+    try:                                                       # how you did: tasks, saves, practice
+        from linda.skills import weekly_report
+        sections[:0] = weekly_report.sections(agent, start, end)
+    except Exception as e:
+        print("[proactive how you did]", repr(e)[:150])
     prog = _progress(agent, start, end)
     if prog:
         lines = []
@@ -349,6 +354,27 @@ def send_followups(agent, tg=None, quiet=True):
         tg.send_styled(card[0], card[1], icon="👥")
     elif not quiet:
         tg.send_styled("Clients", icon="👥", intro="No client has been waiting too long.")
+    return True
+
+
+def send_practice_week(agent, tg=None):
+    """Sunday: the week's practice in Piano/Guitar: a bar a day, minutes per song, the streak."""
+    from linda.skills import practice_stats
+    from linda.channels.telegram.telegram import topic
+    tg = tg or _tg(agent)
+    if tg is None:
+        return True
+    start, end = _week(datetime.date.today())
+    w = practice_stats.week(agent.store, start, end)
+    s = practice_stats.streak(agent.store, end)
+    if not w["total"]:
+        lines, intro = [], "No practice logged this week. Even 10 minutes tomorrow starts a new streak."
+    else:
+        lines = [f"<code>{_esc(x)}</code>" for x in practice_stats.chart(w["per_day"], start, end)]
+        lines += [""] + [f"• {_esc(k)}: {v} min" for k, v in sorted(w["per_song"].items(), key=lambda x: -x[1])[:6]]
+        intro = f"{w['total']} minutes on {w['days']} days" + (f" · 🔥 {s} days in a row" if s > 1 else "")
+    with topic(tg, "music"):
+        tg.send_styled("Practice this week", [("", lines)] if lines else [], icon="🎹", intro=intro)
     return True
 
 
