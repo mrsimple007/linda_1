@@ -78,4 +78,14 @@ tg = T.Telegram("tok", OWNER, topics_file=str(tmp / "telegram_topics.json"))
 tg.listen(lambda text: None, on_button=lambda data, chat, mid: pressed.append((data, chat, mid)) or "ok")
 time.sleep(0.6)
 assert pressed == [("em:d:2", 111, 6)], pressed                                 # the stranger's press is ignored
+# ---- a photo comes like a file (the largest size), with its caption
+files = []
+queue += [{"update_id": 30, "message": {"message_id": 30, "chat": {"id": 111, "type": "private"}, "from": {"id": 111},
+                                        "date": time.time(), "caption": "Zagran passport copy",
+                                        "photo": [{"file_id": "small"}, {"file_id": "big"}]}}]
+tg = T.Telegram("tok", OWNER, topics_file=str(tmp / "telegram_topics.json"))
+tg.listen(lambda text: files.append(("text", text)),
+          on_file=lambda name, fid, caption="": files.append((name.endswith(".jpg"), fid, caption)) or True)
+time.sleep(0.6)
+assert files == [(True, "big", "Zagran passport copy")], files                   # handled as a file, not a note
 print("all telegram backlog tests passed")

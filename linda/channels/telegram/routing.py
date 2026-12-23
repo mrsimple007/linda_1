@@ -476,6 +476,8 @@ def on_telegram_file(agent, tg, name, file_id, caption=""):
     data = tg.download(file_id)
     with _typing(tg):
         kind, sure = documents.classify(agent, name, caption, data)
+    if name.startswith("photo-") and kind == "other" and not DOC_WORDS.search(caption or ""):
+        return False                                        # an ordinary photo: its caption goes on as text
     kind, path = documents.save(agent.cfg, name, data, kind=kind)
     shown = path.name.split("__", 1)[1]
     ask = "" if sure and kind != "other" else ("\nI'm not sure about this one: reply to this message with what it is "

@@ -697,6 +697,10 @@ class Telegram:
                                 print("[telegram] voice handler failed:", repr(e)[:150])
                             continue
                         doc = m.get("document") or {}
+                        if not doc and m.get("photo"):          # a photo (a passport, a scan): like a file
+                            big = m["photo"][-1]                # Telegram lists the sizes, the largest last
+                            doc = {"file_id": big.get("file_id"),
+                                   "file_name": f"photo-{time.strftime('%Y%m%d-%H%M%S')}.jpg"}
                         if doc and on_file:
                             try:
                                 if on_file(doc.get("file_name") or "", doc.get("file_id"), m.get("caption") or ""):
