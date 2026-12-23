@@ -72,9 +72,12 @@ def classify(agent, name, caption="", data=b""):
                    temp=0, task="scoring")
     obj = _json_obj(raw) or {}
     kind = str(obj.get("kind") or "").strip()
+    named = kind_of(name, caption)                        # what the caption or the name plainly says
+    if kind == "other" and named != "other":
+        return named, False                               # "Zagran passport copy": a passport, whatever a model said
     if kind in KINDS or kind == "other":
         return kind, obj.get("sure") is True
-    return kind_of(name, caption), False
+    return named, False
 
 
 def save(cfg, name, data, caption="", kind=None):

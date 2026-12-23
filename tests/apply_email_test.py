@@ -35,6 +35,9 @@ A0 = type("A0", (), {"cfg": cfg})()
 assert D.classify(A0, "diploma-translate-color.pdf", "My transcripts bachelors and masters degree", b"") == (
     "bachelor_diploma", False)
 assert "HE WROTE: My transcripts" in seen[-1] and "(no text: a scan)" in seen[-1]
+common.llm_text = lambda agent, system, user, temp=0.2, **kw: '{"kind": "other", "sure": true}'
+assert D.classify(A0, "photo-20261223-122917.jpg", "My Zagran passport copy") == ("passport", False)   # caption wins
+assert D.classify(A0, "photo-20261223-122917.jpg", "taxi receipt") == ("other", True)
 common.llm_text = lambda agent, system, user, temp=0.2, **kw: '{"kind": "nonsense"}'
 assert D.classify(A0, "IELTS.pdf")[0] == "language"                                  # unknown answer: the word list
 D.save(cfg, "diploma-translate-color.pdf", b"scan", kind="master_diploma")
