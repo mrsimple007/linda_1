@@ -151,4 +151,21 @@ assert title == "Bots as a business · December 2026"
 assert "Total: 7 343 380 UZS</b> (+25% vs Nov)" in secs[0][1][-1] and "Profit: 6 930 380 UZS" in secs[2][1][0]
 ag.cfg = {**cfg, "business": {"expense_words": ["railway"]}}
 assert R.costs(ag, 2026, 12, entries) == [("Railway - bots", 158000)]                     # config.yaml decides
+# ---- spending alerts: well above the usual (months with data only), budgets, once a month
+from linda.business import spending as SP  # noqa: E402
+assert SP.key("Electiricity - for December overall") == SP.key("Electiricity - for November overall")
+H = [E(2026, 10, 3, "expense", 100000, "Obed"), E(2026, 11, 3, "expense", 120000, "Obed"),
+     E(2026, 12, 3, "expense", 400000, "Obed"), E(2026, 12, 4, "expense", 160000, "Taxi"),
+     E(2026, 11, 4, "expense", 150000, "Taxi"), E(2026, 12, 9, "expense", 4600000, "Dadam sanatoriya")]
+al = SP.alerts(H, 2026, 12)
+assert [(a[1], a[2], int(a[3])) for a in al] == [("Obed", 400000, 110000)]   # taxi is normal, one-offs are not habits
+assert [a[1] for a in SP.alerts(H, 2026, 12, budgets={"taxi": 150000})] == ["Obed", "Taxi"]
+assert SP.alerts(H[:1], 2026, 10) == []                                        # no history: no alert
+cards = []
+ag.tg = type("TG", (), {"send_styled": lambda self, *a, **k: cards.append(k.get("intro", ""))})()
+ag.store = Store()
+ag.finance = type("F", (), {"_adapter": lambda self, s: type("S", (), {"read_all": lambda self: H})()})()
+SP.job(ag, today=dt.date(2026, 12, 20))
+SP.job(ag, today=dt.date(2026, 12, 21))
+assert len(cards) == 1                                                         # once a month per category
 print("all payments tests passed")

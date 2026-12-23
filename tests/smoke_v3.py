@@ -147,7 +147,7 @@ assert c["goals"]["driving_test_date"] == "2027-01-10" and c["goals"]["instrumen
 assert [(j["id"], j["action"]) for j in c["schedule"]] == [("morning", "morning_briefing"), ("birthdays", "birthdays"),
                                                            ("practice", "practice_reminder"), ("evening", "evening_checkin"),
                                                            ("backup", "backup"), ("payments", "payments"),
-                                                           ("business_report", "business_report"),
+                                                           ("spending", "spending"), ("business_report", "business_report"),
                                                            ("practice_week", "practice_week"), ("whats_new", "whats_new"),
                                                            ("find_norway", "find_norway"),
                                                            ("find_germany", "find_germany")]   # always added
