@@ -375,6 +375,7 @@ for bad in (str(TODAY), str(TODAY + datetime.timedelta(days=1)), str(TODAY - dat
     L.command(ag, tg, f"review {bad}")
     assert tg.out[-1][0].startswith("Usage") or "can only review" in tg.out[-1][0], (bad, tg.out[-1][0])
 day = TODAY - datetime.timedelta(days=1)
+_real_review = L.review
 L.review = (lambda real: (lambda agent, d, llm=None: (seen_days.append(d), real(agent, d, review_llm))[1]))(L.review)
 seen_days = []
 L.command(ag, tg, f"review {day}")
@@ -383,5 +384,50 @@ L.command(ag, tg, f"review {day}\n •")                                        
 L.command(ag, tg, f"review  {day}.")
 assert seen_days == [day, day, day]
 assert tg.out[-1][0].startswith("Nothing to learn from") or tg.out[-1][0].startswith("💾"), tg.out[-1][0]
+L.review = _real_review
+
+# ---- 9. did a lesson help? uses linked to what came next; trusted lessons first; retire
+for p in L.folder(ag).glob("*.md"):
+    p.unlink()
+ag.store.set("lessons:results", "")
+D9 = TODAY - datetime.timedelta(days=3)
+L.write(ag, "plan-tasks", "ertangi vazifalar / tasks for tomorrow", "Add each item as its own task.", "", "success")
+L.write(ag, "plan-tasks-two", "ertangi vazifalar", "Each line is one task.", "", "success")
+ts = datetime.datetime.combine(D9, datetime.time(10, 0)).timestamp()
+ag.store.set(f"lessons:used:{D9}", json.dumps([
+    {"name": "plan-tasks", "at": ts, "text": "ertangi vazifalar ..."},
+    {"name": "plan-tasks", "at": ts + 3600, "text": "ertangi vazifalar ..."},
+    {"name": "plan-tasks-two", "at": ts + 7200, "text": "ertangi vazifalar ..."}]))
+ag.store.set(f"lessons:signals:{D9}", json.dumps([{"kind": "wrong", "at": ts + 300, "correction": "no, wrong"},
+                                                   {"kind": "undo", "at": ts + 7200 + 1200, "message": "x"}]))   # 20 min: too late
+assert L.outcomes(ag, D9) == {"plan-tasks": [2, 1], "plan-tasks-two": [1, 0]}
+assert L.results(ag) == {"plan-tasks": [1, 1], "plan-tasks-two": [1, 0]}
+assert L.outcomes(ag, D9) and L.results(ag) == {"plan-tasks": [1, 1], "plan-tasks-two": [1, 0]}   # counted once a day
+assert not L.trusted(ag, "plan-tasks-two")
+ag.store.set("lessons:results", json.dumps({"plan-tasks": [1, 1], "plan-tasks-two": [3, 0]}))
+assert L.trusted(ag, "plan-tasks-two") and not L.trusted(ag, "plan-tasks")
+assert [x["name"] for x in L.relevant(ag, "Ertangi vazifalar:\n1. a")][0] == "plan-tasks-two"   # trusted first
+# the review sees each lesson's results and may retire one; undo brings it back
+calls9 = []
+def llm9(s, u):                                                                   # noqa: E306
+    calls9.append(u)
+    return json.dumps({"actions": [{"action": "retire", "name": "plan-tasks"}], "needs_code": []})
+history.log_turn(cfg, "Ertangi vazifalar: 1. a", "en", ["task_add"], "Task added", channel="telegram")
+r9 = L.review(ag, TODAY, llm9)
+assert "LESSON RESULTS" in calls9[-1] and "retire" in L.REVIEW
+assert r9["written"] == [("retired", "plan-tasks", "")] and not (L.folder(ag) / "plan-tasks.md").exists()
+assert (L.folder(ag) / "archive" / "plan-tasks.md").exists()
+tg = FakeTG()
+L.report(ag, tg, r9)
+assert "'plan-tasks' retired" in tg.out[-1][0] and tg.out[-1][1][0][0] == ("↩️ Undo plan-tasks", "ls:u:plan-tasks")
+L.button(ag, tg, "ls:u:plan-tasks", 1, 2)
+assert (L.folder(ag) / "plan-tasks.md").exists() and "back" in tg.edits[-1][0]
+# a use is logged once per message (same 90 s rule as the count)
+L._last_count.clear()
+L.block(ag, "Ertangi vazifalar:\n1. a")
+L.block(ag, "THE MESSAGE: Ertangi vazifalar:\n1. a")
+assert len([u for u in L.uses_log(ag, TODAY) if u["name"] == "plan-tasks-two"]) == 1
+commands._command(ag, tg, "lessons", "")
+assert "⭐" in tg.out[-1][0]
 
 print("all lessons tests passed")

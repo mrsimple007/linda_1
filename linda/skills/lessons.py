@@ -222,7 +222,8 @@ def relevant(agent, text, k=MAX_USED) -> list:
         hits = msg & when
         rare = {w for w in hits if w not in COMMON and len(w) >= 5}
         if len(hits) >= 2 or rare:
-            scored.append((len(hits) * 2 + len(rare) * 2 + len(msg & rule), x))
+            bonus = TRUST_BONUS if trusted(agent, x["name"]) else 0
+            scored.append((len(hits) * 2 + len(rare) * 2 + len(msg & rule) + bonus, x))
     scored.sort(key=lambda s: -s[0])
     out, size = [], 0
     for _, x in scored[:k]:
@@ -241,17 +242,88 @@ def block(agent, text) -> str:
     today, now = str(datetime.date.today()), time.time()
     with _LOCK:
         found = [x for x in found if (folder(agent) / f"{x['name']}.md").exists()]   # forgotten meanwhile: not used
-        counts, changed = _counts(agent), False
+        counts, changed, used = _counts(agent), False, []
         for x in found:
             if now - _last_count.get(x["name"], 0) > COUNT_GAP_S:
                 c = counts.get(x["name"]) or [0, ""]
                 counts[x["name"]], changed = [int(c[0]) + 1, today], True
+                used.append({"name": x["name"], "at": now, "text": (text or "")[:200]})
             _last_count[x["name"]] = now
         if changed:
             agent.store.set("lessons:uses", json.dumps(counts))
+            log = uses_log(agent, today) + used
+            agent.store.set(f"lessons:used:{today}", json.dumps(log[-MAX_USES_LOG:], ensure_ascii=False))
     if not found:
         return ""
     return HEAD + "\n" + "\n".join(f"- ({x['name']}) {x['rule']}" for x in found)
+
+
+# ---------------------------------------------------------------- did a lesson help?
+TRUST_BONUS, TRUST_KEPT, CORRECT_WINDOW_S, MAX_USES_LOG = 5, 3, 900, 200
+
+
+def _kv_json(agent, key, default):
+    try:
+        v = json.loads(agent.store.get(key) or "null")
+    except (ValueError, TypeError):
+        v = None
+    return default if v is None else v
+
+
+def uses_log(agent, day) -> list:
+    """[{name, at, text}]: each counted use of a lesson that day."""
+    return _kv_json(agent, f"lessons:used:{day}", [])
+
+
+def outcomes(agent, day) -> dict:
+    """{name: [used, corrected]} for that day: a use is corrected when an undo / 'no, wrong' / fix came within
+    CORRECT_WINDOW_S after it. Added once per day into the running totals (results())."""
+    sig = [float(x.get("at") or 0) for x in signals(agent, day)]
+    out = {}
+    for u in uses_log(agent, day):
+        c = out.setdefault(u["name"], [0, 0])
+        c[0] += 1
+        if any(0 <= t - float(u["at"]) <= CORRECT_WINDOW_S for t in sig):
+            c[1] += 1
+    with _LOCK:
+        if out and not agent.store.get(f"lessons:results_done:{day}"):
+            tot = results(agent)
+            for name, (used, corrected) in out.items():
+                k = tot.get(name) or [0, 0]
+                tot[name] = [k[0] + used - corrected, k[1] + corrected]
+            agent.store.set("lessons:results", json.dumps(tot))
+            agent.store.set(f"lessons:results_done:{day}", "1")
+    return out
+
+
+def results(agent) -> dict:
+    """{name: [kept, corrected]} since the lesson was first used."""
+    return _kv_json(agent, "lessons:results", {})
+
+
+def trusted(agent, name) -> bool:
+    k = results(agent).get(name) or [0, 0]
+    return k[0] >= TRUST_KEPT and k[1] == 0
+
+
+def retire(agent, name) -> bool:
+    """A lesson that keeps getting corrected: moved to lessons/archive/ (unretire() brings it back)."""
+    with _LOCK:
+        src = folder(agent) / f"{name}.md"
+        if not NAME.match(name or "") or not src.exists():
+            return False
+        (folder(agent) / "archive").mkdir(exist_ok=True)
+        os.replace(src, folder(agent) / "archive" / f"{name}.md")
+        return True
+
+
+def unretire(agent, name) -> bool:
+    with _LOCK:
+        src = folder(agent) / "archive" / f"{name}.md"
+        if not NAME.match(name or "") or not src.exists() or (folder(agent) / f"{name}.md").exists():
+            return False
+        os.replace(src, folder(agent) / f"{name}.md")
+        return True
 
 
 # ---------------------------------------------------------------- signals (during the day, no AI)
@@ -336,6 +408,8 @@ REVIEW = (
     "- From a success: a request that needed 3 or more tool calls, was not undone or corrected, and is not covered "
     "by an existing lesson: how it was done, as a rule.\n"
     "- Update an existing lesson (same name) instead of writing a near-copy.\n"
+    "- LESSON RESULTS show how each lesson did when it was used: a lesson that was corrected after use should be "
+    "updated (fix what went wrong) or, if it is simply wrong, retired: {\"action\": \"retire\", \"name\": ...}.\n"
     "- rule: 1 to 4 short lines in English, under 400 characters, telling Linda what to do. when: one line saying "
     "when it applies, WITH the trigger words exactly as he wrote them (Uzbek, Russian, English: e.g. 'done / qildim "
     "/ готово').\n"
@@ -347,7 +421,7 @@ REVIEW = (
     "- A lesson is a preference: it never removes a confirmation, a yes/no question or a safety check.\n"
     "- If only a code change can fix a mistake, put one short line for it in needs_code instead.\n"
     "- Nothing worth learning: empty lists.\n"
-    'Return ONLY JSON {"actions": [{"action": "create" or "update", "name": "kebab-case-name", "when": "...", '
+    'Return ONLY JSON {"actions": [{"action": "create" or "update" or "retire", "name": "kebab-case-name", "when": "...", '
     '"rule": "...", "example": "...", "from": "correction" or "success"}], "needs_code": ["..."]}')
 
 
@@ -374,7 +448,12 @@ def review(agent, day, llm=None) -> dict:
     lines = [f"[{t['ts'][11:16]}] HE: {t['user_text'][:400]}\n  tools: {', '.join(t['tools']) or '-'}\n"
              f"  LINDA: {(t['reply'] or '')[:300]}" for t in turns[-80:]]
     have = "\n".join(f"- {x['name']}: {x['when']} -> {x['rule']}" for x in load_all(agent)) or "(none yet)"
-    user = (f"DAY: {day}\n\nEXISTING LESSONS:\n{have}\n\nCORRECTIONS NOTED TODAY:\n"
+    res = outcomes(agent, day)
+    tot = results(agent)
+    res_lines = "\n".join(f"- {n}: used {u}, corrected after {c}; so far kept {tot.get(n, [0, 0])[0]}, corrected "
+                          f"{tot.get(n, [0, 0])[1]}" for n, (u, c) in sorted(res.items())) or "(no lesson was used)"
+    user = (f"DAY: {day}\n\nEXISTING LESSONS:\n{have}\n\nLESSON RESULTS THAT DAY:\n{res_lines}\n\n"
+            f"CORRECTIONS NOTED TODAY:\n"
             + ("\n".join(json.dumps({k: v for k, v in s.items() if k != "at"}, ensure_ascii=False) for s in sigs)
                or "(none)") + "\n\nTHE DAY'S MESSAGES:\n" + ("\n".join(lines) or "(none)"))
     obj = llm_json(llm, REVIEW, user) or {}
@@ -385,6 +464,10 @@ def review(agent, day, llm=None) -> dict:
         if not isinstance(a, dict) or not _slug(a.get("name")):
             continue
         name = _slug(a["name"])
+        if a.get("action") == "retire":
+            if retire(agent, name):
+                out["written"].append(("retired", name, ""))
+            continue
         try:
             done, _ = write(agent, name, a.get("when", ""), a.get("rule", ""), a.get("example", ""),
                             "success" if a.get("from") == "success" else "correction")
@@ -405,11 +488,12 @@ def report(agent, tg, result) -> bool:
     esc = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")  # noqa: E731
     head = " · ".join(f"'{n}' {a}" for a, n, _ in result["written"])
     parts = [f"💾 Learned: {head}" if head else "💾 Nothing new learned today."]
-    parts += [f"\n<b>{esc(n)}</b>: {esc(rule)}" for _, n, rule in result["written"]]
+    parts += [f"\n<b>{esc(n)}</b>: {esc(rule)}" for a, n, rule in result["written"] if a != "retired"]
     if result["refused"]:
         parts.append("\nNot learned (touches money/safety): " + ", ".join(result["refused"]))
     parts += [f"\nNeeds a code fix: {esc(x)}" for x in result["needs_code"]]
-    rows = [[(f"↩️ Undo {n}", f"ls:u:{n}"), ("✏️ Edit", f"ls:e:{n}")] for _, n, _ in result["written"]]
+    rows = [[(f"↩️ Undo {n}", f"ls:u:{n}")] + ([] if a == "retired" else [("✏️ Edit", f"ls:e:{n}")])
+            for a, n, _ in result["written"]]
     tg.send_buttons("\n".join(parts), rows, here=True)
     return True
 
@@ -424,6 +508,9 @@ def button(agent, tg, data, chat_id, message_id) -> str:
     except ValueError:
         return ""
     x = _get(agent, name) if NAME.match(name or "") else None
+    if not x and act == "u" and unretire(agent, name):
+        tg.edit_message(chat_id, message_id, f"↩️ '{name}' is back.")
+        return "Undone"
     if not x:
         tg.edit_message(chat_id, message_id, f"'{name}' is already gone.")
         return "Already gone"
@@ -474,7 +561,8 @@ def command(agent, tg, rest="") -> None:
     esc = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")  # noqa: E731
     parts = [f"🧠 <b>What I learned</b> ({len(found)})" + (" · off" if is_off(agent) else "")]
     for x in found:
-        parts.append(f"\n<b>{esc(x['name'])}</b> ({esc(x['from_'] or '?')}, used {x['uses']}×"
+        parts.append(f"\n{'⭐ ' if trusted(agent, x['name']) else ''}<b>{esc(x['name'])}</b> "
+                     f"({esc(x['from_'] or '?')}, used {x['uses']}×"
                      + (f", last {esc(x['last_used'])}" if x["last_used"] else "") + f")\n{esc(x['rule'])}")
     rows = [[(f"↩️ Undo {x['name']}", f"ls:u:{x['name']}")] for x in found[:20]]
     tg.send_buttons("\n".join(parts), rows, here=True)
