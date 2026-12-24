@@ -279,7 +279,8 @@ def weekly_review(agent, today=None):
         lines = []
         for proj, items in prog.items():
             lines.append(f"<b>{_esc(proj)}</b> ({len(items)})")
-            lines += [f"• {_esc(re.sub(r'~~|\s*-\s*\d{4}$', '', x)[:140])}" for x in items[:6]]   # a week of daily work
+            tidy = lambda x: re.sub(r"~~|\s*-\s*\d{4}$", "", x)[:140]                   # (no backslash in an f-string: 3.9)
+            lines += [f"• {_esc(tidy(x))}" for x in items[:6]]   # a week of daily work
         sections.append(("🛠 Progress", lines))
     try:
         from linda.skills import phd
@@ -502,6 +503,13 @@ def pick_nudge(agent, today=None, rng=None):
     c = rng.choice([c for c in fresh if group(c) == kind])
     seen[c[0]] = str(today)
     agent.store.set("nudge:seen", _json.dumps(seen))
+    try:                                                   # the real day it was shown ("Later" rewrites nudge:seen)
+        shown = _json.loads(agent.store.get("nudge:shown") or "{}")
+    except ValueError:
+        shown = {}
+    shown = {k: v for k, v in shown.items() if (today - datetime.date.fromisoformat(v)).days < NUDGE_SEEN_DAYS}
+    shown[c[0]] = str(today)
+    agent.store.set("nudge:shown", _json.dumps(shown))
     return c
 
 

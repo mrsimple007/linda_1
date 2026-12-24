@@ -578,15 +578,16 @@ class Telegram:
 
     # ---- incoming -------------------------------------------------------
     # ---- buttons -----------------------------------------------------------
-    def send_buttons(self, html_text, buttons, chat_id=None, here=False):
+    def send_buttons(self, html_text, buttons, chat_id=None, here=False, plain=False):
         """A message with inline buttons, in the private chat (here=True: where the user wrote, a group topic too).
         buttons: [[(label, data), ...], ...] (data <= 64 bytes). -> message id or None."""
         kb = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]}
         dest = self._dest() if here and not chat_id else {"chat_id": chat_id or self.chat_id}
+        extra = {} if plain and not buttons else {"reply_markup": json.dumps(kb)}   # plain: no keyboard at all
         try:
             r = requests.post(self._url("sendMessage"), data={
-                **dest, "text": html_text[:4000], "parse_mode": "HTML",
-                "reply_markup": json.dumps(kb), "link_preview_options": json.dumps({"is_disabled": True})},
+                **dest, **extra, "text": html_text[:4000], "parse_mode": "HTML",
+                "link_preview_options": json.dumps({"is_disabled": True})},
                 timeout=20).json()
             return (r.get("result") or {}).get("message_id")
         except Exception as e:
