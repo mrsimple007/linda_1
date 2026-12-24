@@ -278,12 +278,12 @@ def uses_log(agent, day) -> list:
 def outcomes(agent, day) -> dict:
     """{name: [used, corrected]} for that day: a use is corrected when an undo / 'no, wrong' / fix came within
     CORRECT_WINDOW_S after it. Added once per day into the running totals (results())."""
-    sig = [float(x.get("at") or 0) for x in signals(agent, day)]
+    sig = [(float(x.get("at") or 0), _key(x.get("message"))) for x in signals(agent, day)]
     out = {}
     for u in uses_log(agent, day):
         c = out.setdefault(u["name"], [0, 0])
         c[0] += 1
-        if any(0 <= t - float(u["at"]) <= CORRECT_WINDOW_S for t in sig):
+        if any(0 <= t - float(u["at"]) <= CORRECT_WINDOW_S and (not m or m in _key(u.get("text"), 0)) for t, m in sig):
             c[1] += 1
     with _LOCK:
         if out and not agent.store.get(f"lessons:results_done:{day}"):
@@ -294,6 +294,12 @@ def outcomes(agent, day) -> dict:
             agent.store.set("lessons:results", json.dumps(tot))
             agent.store.set(f"lessons:results_done:{day}", "1")
     return out
+
+
+def _key(text, n=60):
+    """The start of a message, words only (both sides are cut, and the agent loop wraps the message in its prompt)."""
+    t = " ".join(re.findall(r"\w+", str(text or "").lower()))
+    return t[:n] if n else t
 
 
 def results(agent) -> dict:
@@ -655,20 +661,31 @@ def tidy(agent, week_end, llm=None) -> dict:
                       f"  messages:\n{ex}")
     obj = llm_json(llm, TIDY, "LESSONS:\n" + "\n".join(blocks)) or {}
     have = {x["name"]: x for x in found}
+    touched = {"written": {}, "retired": []}               # name -> existed before (for Undo)
     for a in obj.get("actions") or []:
         if len(out["changes"]) >= MAX_TIDY or not isinstance(a, dict):
             continue
         kind = a.get("action")
         try:
             if kind == "merge":
-                src = [_slug(n) for n in (a.get("from") or [])]
+                src = list(dict.fromkeys(_slug(n) for n in (a.get("from") or [])))
                 name = _slug(a.get("name"))
                 if len(src) < 2 or not name or not all(n in have and (folder(agent) / f"{n}.md").exists() for n in src):
                     continue
-                write(agent, name, a.get("when", ""), a.get("rule", ""), have[src[0]]["example"], have[src[0]]["from_"])
+                taken = (folder(agent) / f"{name}.md").exists() or (folder(agent) / "archive" / f"{name}.md").exists()
+                if taken and name not in src:
+                    continue                               # never a silent overwrite of another lesson
+                words = " / ".join(dict.fromkeys(w.strip() for n in src for w in have[n]["when"].split(" / ") if w.strip()))
+                when = str(a.get("when") or "").strip()
+                when = f"{when} / {words}" if when else words  # every trigger word of the sources stays
+                if not when:
+                    continue
+                created = not (folder(agent) / f"{name}.md").exists()
+                write(agent, name, when, a.get("rule", ""), have[src[0]]["example"], have[src[0]]["from_"])
+                touched["written"][name] = not created
                 for n in src:
-                    if n != name:
-                        retire(agent, n)
+                    if n != name and retire(agent, n):
+                        touched["retired"].append(n)
                 out["changes"].append(("merged", f"{' + '.join(src)} → {name}"))
             elif kind == "rewrite":
                 name = _slug(a.get("name"))
@@ -676,14 +693,17 @@ def tidy(agent, week_end, llm=None) -> dict:
                     continue
                 x = _get(agent, name)
                 write(agent, name, a.get("when") or x["when"], a.get("rule") or x["rule"], x["example"], x["from_"])
+                touched["written"][name] = True
                 out["changes"].append(("sharpened", name))
             elif kind == "retire":
                 name = _slug(a.get("name"))
                 if retire(agent, name):
+                    touched["retired"].append(name)
                     out["changes"].append(("retired", name))
         except ValueError as e:
             if "money or safety" in str(e):
                 out["refused"].append(_slug(a.get("name")) or "?")
+    agent.store.set(f"lessons:tidy:{week_end}", json.dumps(touched))
     print(f"[lessons] tidy-up {week_end}: {out['changes']}" + (f", refused {out['refused']}" if out["refused"] else ""))
     return out
 
@@ -696,25 +716,37 @@ def tidy_report(agent, tg, result) -> bool:
     head = " · ".join(f"{k} {esc(v)}" for k, v in result["changes"])
     html = (f"🧹 Weekly tidy-up: {head}"
             + (f"\nNot changed (touches money/safety): {', '.join(result['refused'])}" if result["refused"] else "")
-            + "\n\nUndo puts every lesson back as it was before the tidy-up (edits you made since are lost). /lessons "
+            + "\n\nUndo (for 7 days) puts back only what this tidy-up changed; a changed lesson goes back to its "
+              "text before the tidy-up, so your own edits to it since are lost. /lessons "
               "shows them now.")
     tg.send_buttons(html, [[("↩️ Undo tidy-up", f"ls:t:{result['snapshot']}")]], here=True)
     return True
 
 
+UNDO_TIDY_DAYS = 7
+
+
 def undo_tidy(agent, day) -> bool:
-    """Every lesson file back as the snapshot of that tidy-up had it."""
-    with _LOCK:
-        snap = _snapshot_dir(agent, day)
-        if not snap.is_dir():
+    """Only what that tidy-up touched goes back (lessons learned since stay): rewritten / merged-into lessons from
+    the snapshot, a lesson it created is removed, the ones it retired come back. Within UNDO_TIDY_DAYS."""
+    try:
+        if (datetime.date.today() - datetime.date.fromisoformat(str(day))).days > UNDO_TIDY_DAYS:
             return False
-        for f in folder(agent).glob("*.md"):
-            f.unlink()
-        for f in snap.glob("*.md"):
-            shutil.copy2(f, folder(agent) / f.name)
-            arch = folder(agent) / "archive" / f.name
-            if arch.exists():
-                arch.unlink()
+    except ValueError:
+        return False
+    with _LOCK:
+        snap, touched = _snapshot_dir(agent, day), _kv_json(agent, f"lessons:tidy:{day}", None)
+        if not snap.is_dir() or not touched:
+            return False
+        for name, existed in touched.get("written", {}).items():
+            cur = folder(agent) / f"{name}.md"
+            if existed and (snap / f"{name}.md").exists():
+                shutil.copy2(snap / f"{name}.md", cur)
+            elif not existed and cur.exists():
+                cur.unlink()
+        for name in touched.get("retired", []):
+            unretire(agent, name)
+        agent.store.set(f"lessons:tidy:{day}", "")
         return True
 
 
@@ -748,6 +780,9 @@ def week_line(agent, start, end) -> str:
 def prune(agent, today, days=KEEP_DAYS) -> int:
     """Day notes (corrections, uses) older than `days` are deleted. -> how many."""
     cut, n = str(today - datetime.timedelta(days=days)), 0
+    for d in (folder(agent) / ".snapshots").glob("*") if (folder(agent) / ".snapshots").is_dir() else []:
+        if d.name < cut:
+            shutil.rmtree(d, ignore_errors=True)           # old tidy-up snapshots (Undo lasts 7 days)
     with _LOCK:
         for (k,) in agent.store.q("SELECT k FROM kv WHERE k LIKE 'lessons:signals:%' OR k LIKE 'lessons:used:%' "
                                   "OR k LIKE 'lessons:results_done:%'"):

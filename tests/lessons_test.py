@@ -465,7 +465,7 @@ assert L.tidy_report(ag, tg, t)
 html, rows = tg.out[-1]
 assert html.startswith("🧹 Weekly tidy-up: merged plan-tasks + plan-tasks-two → tomorrow-tasks · sharpened vague-one · "
                        "retired bad-one"), html
-assert rows == [[("↩️ Undo tidy-up", f"ls:t:{SUN}")]] and "edits you made since" in html
+assert rows == [[("↩️ Undo tidy-up", f"ls:t:{SUN}")]] and "your own edits to it since are lost" in html
 (L.folder(ag) / "vague-one.md").write_text((L.folder(ag) / "vague-one.md").read_text() + "\nhand edit\n")
 L.button(ag, tg, f"ls:t:{SUN}", 1, 2)
 assert {p.name: p.read_text() for p in L.folder(ag).glob("*.md")} == before          # exactly as before
@@ -513,5 +513,55 @@ for k in ("signals", "used", "results_done"):
 assert L.prune(ag, TODAY) == 3
 assert all(not ag.store.get(f"lessons:{k}:{old}") and ag.store.get(f"lessons:{k}:{new}")
            for k in ("signals", "used", "results_done"))
+
+# ---- 12. fixes from the second review
+for k, in ag.store.q("SELECT k FROM kv WHERE k LIKE 'lessons:%'"):
+    ag.store.set(k, "")
+for p in L.folder(ag).glob("*.md"):
+    p.unlink()
+import shutil as _sh  # noqa: E402
+_sh.rmtree(L.folder(ag) / "archive", ignore_errors=True)
+_sh.rmtree(L.folder(ag) / ".snapshots", ignore_errors=True)
+# I4: a correction with its message counts only against the lessons used on THAT message
+D12 = TODAY - datetime.timedelta(days=4)
+t0 = datetime.datetime.combine(D12, datetime.time(9, 0)).timestamp()
+ag.store.set(f"lessons:used:{D12}", json.dumps([
+    {"name": "lesson-a", "at": t0, "text": "Ertangi vazifalar: 1. gym 2. read"},
+    {"name": "lesson-b", "at": t0 + 60, "text": "Buy bread and milk tomorrow"}]))
+ag.store.set(f"lessons:signals:{D12}", json.dumps([
+    {"kind": "wrong", "at": t0 + 120, "message": "Buy bread and milk tomorrow", "correction": "no, wrong"}]))
+assert L.outcomes(ag, D12) == {"lesson-a": [1, 0], "lesson-b": [1, 1]}
+ag.store.set(f"lessons:signals:{D12 - datetime.timedelta(days=1)}", json.dumps([{"kind": "fix", "at": t0 - 86400 + 120}]))
+ag.store.set(f"lessons:used:{D12 - datetime.timedelta(days=1)}", json.dumps([{"name": "lesson-c", "at": t0 - 86400, "text": "x"}]))
+assert L.outcomes(ag, D12 - datetime.timedelta(days=1)) == {"lesson-c": [1, 1]}   # no message: the time window
+# I1-I3: the tidy-up records what it touched; Undo puts back only that, and expires
+L.write(ag, "src-one", "tasks tomorrow", "Each item a task.", "", "success")
+L.write(ag, "src-two", "ertangi vazifalar", "One line, one task.", "", "success")
+L.write(ag, "keeper", "tickets vojdenie", "Driving licence project.", "", "correction")
+L.write(ag, "victim", "kept words", "Untouched rule.", "", "correction")
+SUN2 = TODAY - datetime.timedelta(days=1)
+t2 = L.tidy(ag, SUN2, lambda s, u: json.dumps({"actions": [
+    {"action": "merge", "from": ["src-one", "src-two"], "name": "tomorrow-plan", "rule": "Each listed item is a task."},
+    {"action": "merge", "from": ["src-one", "keeper"], "name": "victim", "when": "a b", "rule": "Overwrite!"},
+    {"action": "merge", "from": ["keeper", "keeper"], "name": "renamed", "when": "a b", "rule": "r"},
+    {"action": "retire", "name": "keeper"}]}))
+assert [k for k, _ in t2["changes"]] == ["merged", "retired"], t2
+merged = [x for x in L.load_all(ag) if x["name"] == "tomorrow-plan"][0]
+assert "tasks tomorrow" in merged["when"] and "ertangi vazifalar" in merged["when"]   # I2: the sources' trigger words
+assert [x["rule"] for x in L.load_all(ag) if x["name"] == "victim"] == ["Untouched rule."]   # I3: no silent overwrite
+L.write(ag, "learned-later", "new words here", "Learned after the tidy-up.", "", "correction")   # the next night
+tg = FakeTG()
+L.button(ag, tg, f"ls:t:{SUN2}", 1, 2)
+names = sorted(x["name"] for x in L.load_all(ag))
+assert names == ["keeper", "learned-later", "src-one", "src-two", "victim"], names   # I1: later lessons kept
+assert not (L.folder(ag) / "tomorrow-plan.md").exists() and not (L.folder(ag) / "archive" / "src-one.md").exists()
+old_sun = TODAY - datetime.timedelta(days=9)
+L.tidy(ag, old_sun, lambda s, u: '{"actions": [{"action": "retire", "name": "victim"}]}')
+L.button(ag, tg, f"ls:t:{old_sun}", 1, 2)
+assert "can't be undone" in tg.edits[-1][0] and not (L.folder(ag) / "victim.md").exists()   # older than 7 days
+ag.store.set("x", "")
+(L.folder(ag) / ".snapshots" / str(TODAY - datetime.timedelta(days=40))).mkdir(parents=True)
+L.prune(ag, TODAY)
+assert not (L.folder(ag) / ".snapshots" / str(TODAY - datetime.timedelta(days=40))).exists()
 
 print("all lessons tests passed")
