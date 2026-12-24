@@ -390,4 +390,11 @@ assert phd.interview_task(object(), "PhD Reliability", "NTNU", "2027-01-05") == 
 assert added[-1] == {"title": "Prepare for the interview: PhD Reliability (NTNU)", "due": "2027-01-04"}
 phd.interview_task(object(), "X", "", None)
 assert added[-1]["due"] == ""
+
+# a pasted ad after "/letter phd": the title is the ad's first real line, never "phd" or a section header
+from linda.skills.applications import letters as LT  # noqa: E402
+AD = "phd\n\nOffer Description\nFRESCI is seeking a Doctoral Candidate to join a Doctoral Network. " + "More text. " * 60
+t = LT.resolve({}, AD)[0]
+assert t.startswith("FRESCI is seeking a Doctoral Candidate"), t
+assert LT.resolve({}, "Job\nSenior ML Engineer at Acme\n" + "x " * 300)[0] == "Senior ML Engineer at Acme"
 print("all phd tests passed")

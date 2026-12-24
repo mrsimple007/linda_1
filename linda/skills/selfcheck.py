@@ -187,15 +187,28 @@ def _esc(s):
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _fits(agent, stem, title):
+    """The task fits the project's OWN log: its dated progress lines and ideas, not plans or files pasted into the
+    project (a long content plan matches almost anything). Half of the title's words, at least one."""
+    from linda.tools.tasks import _GENERIC, _existing_project, _norm
+    p, _ = _existing_project(agent, stem)
+    if p is None:
+        return False
+    own = " ".join(l for l in p.read_text(encoding="utf-8", errors="ignore").splitlines()
+                   if re.match(r"- (\d{4}-\d\d-\d\d ·|\[[ x]\] )", l))
+    words = {w for w in _norm(title).split() if len(w) > 3 and w not in _GENERIC and not w.isdigit()}
+    hits = words & set(_norm(own).split())
+    return bool(words) and len(hits) >= max(1, (len(words) + 1) // 2)
+
+
 def questions(agent, now) -> list:
     """What is not certain and not asked before: [{key, kind, text, yes, ...}]."""
-    from linda.tools.tasks import _belongs
     asked, out = _asked(agent), []
     d = _projects_dir(agent)
     stems = [p.stem for p in sorted(d.glob("*.md"))
              if p.stem.lower() not in ("readme", "general")] if d.is_dir() else []
     for tid, title in agent.store.q("SELECT id, title FROM tasks WHERE status='open' AND (project='' OR project IS NULL)"):
-        fits = [s for s in stems if _belongs(agent, s, title)]
+        fits = [s for s in stems if _fits(agent, s, title)]
         if len(fits) == 1:
             out.append({"key": f"link:{tid}:{fits[0]}", "kind": "link", "task": tid, "project": fits[0],
                         "text": f"Link the task “{title}” to {fits[0]}?", "yes": "Link"})
@@ -207,9 +220,15 @@ def questions(agent, now) -> list:
         tasks = (meta.get("a") or {}).get("tasks") or []
         if (meta.get("saved") and tasks and meta.get("tasks_made") is None and not meta.get("tasks_declined")
                 and PLAN_MIN_S <= age <= PLAN_MAX_S):
-            out.append({"key": f"plan:{rid}", "kind": "plan", "rid": rid,
-                        "text": f"Make {len(tasks)} tasks from “{(meta.get('a') or {}).get('title', 'the plan')}” "
-                                f"({meta['saved']['stem']})?", "yes": f"Make {len(tasks)} tasks"})
+            title = (meta.get("a") or {}).get("title", "the plan")
+            same = next((q for q in out if q["kind"] == "plan" and q["group"] == (meta["saved"]["stem"], title)), None)
+            if same:                                       # the same plan saved twice: one question for both
+                same["rids"].append(rid)
+                continue
+            out.append({"key": f"plan:{meta['saved']['stem']}:{title}"[:200], "kind": "plan", "rid": rid,
+                        "rids": [rid], "group": (meta["saved"]["stem"], title),
+                        "text": f"Make {len(tasks)} tasks from “{title}” ({meta['saved']['stem']})?",
+                        "yes": f"Make {len(tasks)} tasks"})
         inbox = d / ".inbox" / rid
         if not meta.get("saved") and inbox.exists() and now - inbox.stat().st_mtime > INBOX_S:
             out.append({"key": f"inbox:{rid}", "kind": "inbox", "rid": rid,
@@ -218,7 +237,7 @@ def questions(agent, now) -> list:
     return [q for q in out if q["key"] not in asked]
 
 
-def run(agent, tg, now=None) -> bool:
+def run(agent, tg, now=None, queue=False) -> bool:
     """The check: fixes, up to MAX_Q questions, one message (in Tasks). False when nothing was sent; if the message
     cannot be sent, the fixes are undone and nothing counts as asked."""
     now = now or time.time()
@@ -229,7 +248,8 @@ def run(agent, tg, now=None) -> bool:
     rows, ids = [], []
     for i, q in enumerate(qs):
         qid = f"{int(now * 1000) % 10 ** 10}-{i}"
-        agent.store.set(f"selfcheck:q:{qid}", json.dumps(q, ensure_ascii=False))
+        agent.store.set(f"selfcheck:q:{qid}", json.dumps({k: v for k, v in q.items() if k != "group"},
+                                                          ensure_ascii=False))
         ids.append(qid)
         rows.append([(f"✅ {q['yes']}", f"sc:y:{qid}"), ("✖", f"sc:n:{qid}")])
     head = "🧹 Daily check: " + " · ".join(x for x in (f"fixed {len(r['fixed'])}" if r["fixed"] else "",
@@ -241,7 +261,14 @@ def run(agent, tg, now=None) -> bool:
     text = "\n".join(lines)
     from linda.channels.telegram.telegram import topic
     with topic(tg, "tasks"):
-        mid = tg.send_buttons(text, rows, here=True)
+        if queue:                                          # the nightly job: kept for the morning, sent silently
+            from linda.skills import outbox
+            mid = outbox.deliver(agent, tg, text, rows, card_key="selfcheck:card:")
+            if mid is None and outbox.quiet(datetime.datetime.now()):
+                agent.store.set("selfcheck:asked", json.dumps(sorted(_asked(agent) | {q["key"] for q in qs})))
+                return True
+        else:
+            mid = tg.send_buttons(text, rows, here=True)
     if not mid:                                            # not delivered: no fix without its Undo, nothing asked
         print("[selfcheck] the card could not be sent: fixes undone")
         if r["undo_id"]:
@@ -269,8 +296,11 @@ def _answer(agent, q):
         if not isinstance(meta, dict) or meta.get("tasks_made") is not None:
             return "those tasks were already made"
         made = make_tasks(agent, meta["a"]["tasks"], meta["saved"]["stem"])
-        meta["tasks_made"] = made
-        agent.store.set(f"pf:{q['rid']}", json.dumps(meta, ensure_ascii=False))
+        for rid in q.get("rids") or [q["rid"]]:            # every copy of the plan is settled
+            m = meta if rid == q["rid"] else _kv_json(agent, f"pf:{rid}", None)
+            if isinstance(m, dict):
+                m["tasks_made"] = made
+                agent.store.set(f"pf:{rid}", json.dumps(m, ensure_ascii=False))
         return f"{len(made)} tasks made"
     if q["kind"] == "inbox":
         (_projects_dir(agent) / ".inbox" / q["rid"]).unlink(missing_ok=True)
@@ -326,5 +356,5 @@ def command(agent, tg, rest="") -> None:
 def job(agent) -> bool:
     tg = getattr(agent, "tg", None)
     if tg is not None:
-        run(agent, tg)
+        run(agent, tg, queue=True)
     return True

@@ -22,6 +22,7 @@ import zlib
 
 import requests
 
+SILENT = {"disable_notification": "true"}   # the group copy of a message Linda starts: no second notification
 BACKLOG_MAX_AGE = 12 * 3600      # messages sent while Linda was off: handled if younger than this
 _where = threading.local()        # .topics: stack of topic names; .origin: (chat id, thread id) of the message handled
 
@@ -336,10 +337,10 @@ class Telegram:
             return [{"chat_id": self.chat_id}]
         t = current_topic()
         if t == "general":
-            return [{"chat_id": g}] if mode == "group" else [{"chat_id": self.chat_id}, {"chat_id": g}]
+            return [{"chat_id": g}] if mode == "group" else [{"chat_id": self.chat_id}, {"chat_id": g, **SILENT}]
         tid = self.topic_id(t) or self.topic_id(DEFAULT_TOPIC)
         group = {"chat_id": g, **({"message_thread_id": tid} if tid else {})}
-        return [group] if mode == "group" else [{"chat_id": self.chat_id}, group]
+        return [group] if mode == "group" else [{"chat_id": self.chat_id}, {**group, **SILENT}]   # one sound, not two
 
     def _copy_question(self, d):
         """Before the first answer in a topic, your private message itself is forwarded there (once per topic), so
@@ -578,12 +579,14 @@ class Telegram:
 
     # ---- incoming -------------------------------------------------------
     # ---- buttons -----------------------------------------------------------
-    def send_buttons(self, html_text, buttons, chat_id=None, here=False, plain=False):
+    def send_buttons(self, html_text, buttons, chat_id=None, here=False, plain=False, silent=False):
         """A message with inline buttons, in the private chat (here=True: where the user wrote, a group topic too).
         buttons: [[(label, data), ...], ...] (data <= 64 bytes). -> message id or None."""
         kb = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]}
         dest = self._dest() if here and not chat_id else {"chat_id": chat_id or self.chat_id}
         extra = {} if plain and not buttons else {"reply_markup": json.dumps(kb)}   # plain: no keyboard at all
+        if silent:
+            extra.update(SILENT)
         try:
             r = requests.post(self._url("sendMessage"), data={
                 **dest, **extra, "text": html_text[:4000], "parse_mode": "HTML",

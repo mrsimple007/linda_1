@@ -239,4 +239,24 @@ before_asked = ag.store.get("selfcheck:asked")
 assert SC.run(ag, DeadTG()) is False
 assert ag.store.q("SELECT count(*) FROM tasks WHERE title='Lost dup'")[0][0] == 2
 assert ag.store.get("selfcheck:asked") == before_asked
+
+# ---- 5. the same plan saved twice: one question, both settled; a link needs 2+ shared words
+ag.store.x("DELETE FROM tasks")
+ag.store.set("selfcheck:asked", "[]")
+for k, in ag.store.q("SELECT k FROM kv WHERE k LIKE 'pf:%'"):
+    ag.store.set(k, "")
+for rid in ("dupA", "dupB"):
+    ag.store.set(f"pf:{rid}", json.dumps({**PLAN_META, "at": time.time() - 20 * 3600}))
+qs = [q for q in SC.questions(ag, time.time()) if q["kind"] == "plan"]
+assert len(qs) == 1 and set(qs[0]["rids"]) == {"dupA", "dupB"}, qs
+tg = TG()
+SC.run(ag, tg)
+yes = [r for r in tg.out[-1][1] if r[0][1].startswith("sc:y:")][0][0][1]
+SC.button(ag, tg, yes, 1, 77)
+metas = [json.loads(ag.store.get(f"pf:{r}")) for r in ("dupA", "dupB")]
+assert metas[0]["tasks_made"] and metas[1].get("tasks_made") is not None              # both settled
+assert ag.store.q("SELECT count(*) FROM tasks WHERE title='Reel 3'")[0][0] == 1        # made once
+ag.store.x("INSERT INTO tasks(title, due, priority, project, status, created) VALUES "
+           "('Apply: Hanns Seidel Stiftung scholarship (deadline)', NULL, 2, '', 'open', 1)")
+assert not [q for q in SC.questions(ag, time.time()) if q["kind"] == "link" and "Hanns" in q["text"]]
 print("all selfcheck tests passed")

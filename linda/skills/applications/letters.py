@@ -135,11 +135,24 @@ def target_from_reply(cfg, text, rows=None):
     return hits[0] if len(hits) == 1 else None
 
 
+AD_HEADERS = re.compile(r"^\W*(phd|job|norway|germany|offer description|job description|description|about the "
+                        r"(position|role|job)|position|vacancy|the position)\W*$", re.I)
+
+
+def _ad_title(text):
+    """The title of a pasted ad: its first real line, never a kind word ('phd' after /letter) or a section header."""
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not AD_HEADERS.match(line):
+            return re.split(r"(?<=[.!?])\s", line)[0][:120]
+    return "the position"
+
+
 def resolve(cfg, what):
     """'/norway letter …' argument -> (title, employer, ad text, reference, link, deadline date or None, short info)."""
     w = what.strip()
     if len(w) > 400:                                      # the ad itself, pasted
-        return w.splitlines()[0][:120], "", w, "", "", _phd.ad_deadline(w), ""
+        return _ad_title(w), "", w, "", "", _phd.ad_deadline(w), ""
     m = re.search(r"jobbnorge\.no/\S*?(\d{5,7})", w) or re.fullmatch(r"(\d{5,7})", w)
     if m:
         jid = m[1]

@@ -73,12 +73,12 @@ th.join()
 assert seen["before"] == {"chat_id": GROUP} and seen["inside"] == {"chat_id": GROUP, "message_thread_id": 9}
 T._where.origin = (OWNER, None)                                                  # private chat: answered there...
 assert tg._dest() == {"chat_id": OWNER}
-assert tg._dests() == [{"chat_id": OWNER}, {"chat_id": GROUP}]                   # ...and in the group (no Notes here)
+assert tg._dests() == [{"chat_id": OWNER}, {"chat_id": GROUP, **T.SILENT}]     # ...and silently in the group
 with T.topic(tg, "finance"):
     assert tg._dest() == {"chat_id": OWNER}
-    assert tg._dests() == [{"chat_id": OWNER}, {"chat_id": GROUP, "message_thread_id": 7}]
+    assert tg._dests() == [{"chat_id": OWNER}, {"chat_id": GROUP, "message_thread_id": 7, **T.SILENT}]
 with T.topic(tg, "general"):
-    assert tg._dests() == [{"chat_id": OWNER}, {"chat_id": GROUP}]
+    assert tg._dests() == [{"chat_id": OWNER}, {"chat_id": GROUP, **T.SILENT}]
 T._where.origin = (GROUP, 9)                                                     # written in the group: only there
 assert tg._dests() == [{"chat_id": GROUP, "message_thread_id": 9}]
 T._where.origin = None
@@ -134,7 +134,7 @@ def in_thread():
 th = threading.Thread(target=in_thread)
 th.start()
 th.join()
-assert seen["d"] == [{"chat_id": OWNER}, {"chat_id": GROUP}], seen                # the PhD job thread: both places
+assert seen["d"] == [{"chat_id": OWNER}, {"chat_id": GROUP, **T.SILENT}], seen   # the PhD job thread: both places, one sound
 # ---- the user's 11 topics: names match, General is the default, saved items pick their topic
 tg4 = T.Telegram("tok", OWNER, topics_file=str(pathlib.Path(tmp) / "t4.json"))
 tg4.learned = {"group": GROUP, "names": {n: i for i, n in enumerate(

@@ -114,14 +114,16 @@ later = today + datetime.timedelta(days=15)
 assert proactive.pick_nudge(a, later, random.Random(0)) is not None             # after 14 days they come back
 assert proactive.nudge_text(type("X", (), {"providers": []})(), c["task:1"], today).startswith(
     "Remember your open task: “Call Aziz”? You wrote it on 01 December, 21 days ago.")
-# ---- random moments: 1-4 a day inside the hours, 75+ minutes apart, one at a time, missed ones dropped
+# ---- random moments: 1 a day by default (config proactive.checkins), inside the hours, 75+ minutes apart
 for seed in range(30):
     st = Store()
     plan = proactive.nudge_plan({}, st, today, random.Random(seed))
     mins = [int(t[:2]) * 60 + int(t[3:]) for t in plan["at"]]
-    assert 3 <= len(mins) <= 5 and all(540 <= m <= 1320 for m in mins), plan     # 3-5 a day, 09:00-22:00
+    assert len(mins) == 1 and all(540 <= m <= 1320 for m in mins), plan          # 1 a day by default, 09:00-22:00
     assert all(b - a >= 75 for a, b in zip(mins, mins[1:])), plan
     assert proactive.nudge_plan({}, st, today) == plan                           # kept for the whole day
+plan = proactive.nudge_plan({"proactive": {"checkins": [3, 5]}}, Store(), today, random.Random(1))
+assert 3 <= len(plan["at"]) <= 5                                                 # still configurable
 st = Store()
 st.set(f"nudge:plan:{today}", json.dumps({"at": ["11:07", "14:40", "19:52"], "sent": 0}))
 at = lambda h, m: datetime.datetime(2026, 12, 22, h, m)

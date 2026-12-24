@@ -490,7 +490,7 @@ def review(agent, day, llm=None) -> dict:
     return out
 
 
-def report(agent, tg, result) -> bool:
+def report(agent, tg, result, queue=False) -> bool:
     """💾 Learned: 'a' created · 'b' updated (+ each rule, Undo / Edit buttons). Nothing learned: nothing sent."""
     if not (result["written"] or result["refused"] or result["needs_code"]):
         return False
@@ -503,7 +503,11 @@ def report(agent, tg, result) -> bool:
     parts += [f"\nNeeds a code fix: {esc(x)}" for x in result["needs_code"]]
     rows = [[(f"↩️ Undo {n}", f"ls:u:{n}")] + ([] if a == "retired" else [("✏️ Edit", f"ls:e:{n}")])
             for a, n, _ in result["written"]]
-    tg.send_buttons("\n".join(parts), rows, here=True)
+    if queue:                                              # the nightly job: never after midnight, in the morning
+        from linda.skills import outbox
+        outbox.deliver(agent, tg, "\n".join(parts), rows)
+    else:
+        tg.send_buttons("\n".join(parts), rows, here=True)
     return True
 
 
@@ -708,7 +712,7 @@ def tidy(agent, week_end, llm=None) -> dict:
     return out
 
 
-def tidy_report(agent, tg, result) -> bool:
+def tidy_report(agent, tg, result, queue=False) -> bool:
     """🧹 Weekly tidy-up: merged a + b → c · sharpened d · retired e, with one Undo for all of it."""
     if not result["changes"]:
         return False
@@ -719,7 +723,12 @@ def tidy_report(agent, tg, result) -> bool:
             + "\n\nUndo (for 7 days) puts back only what this tidy-up changed; a changed lesson goes back to its "
               "text before the tidy-up, so your own edits to it since are lost. /lessons "
               "shows them now.")
-    tg.send_buttons(html, [[("↩️ Undo tidy-up", f"ls:t:{result['snapshot']}")]], here=True)
+    rows = [[("↩️ Undo tidy-up", f"ls:t:{result['snapshot']}")]]
+    if queue:
+        from linda.skills import outbox
+        outbox.deliver(agent, tg, html, rows)
+    else:
+        tg.send_buttons(html, rows, here=True)
     return True
 
 
@@ -813,9 +822,9 @@ def job(agent, llm=None, now=None) -> bool:
         print("[lessons] prune:", repr(e)[:100])
     tg = getattr(agent, "tg", None)
     if tg is not None:
-        report(agent, tg, result)
+        report(agent, tg, result, queue=True)
     if day.weekday() == 6:                                 # Sunday reviewed: the week is over, tidy up
         t = tidy(agent, day, llm)
         if tg is not None:
-            tidy_report(agent, tg, t)
+            tidy_report(agent, tg, t, queue=True)
     return True

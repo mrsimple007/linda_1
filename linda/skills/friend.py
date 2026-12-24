@@ -165,21 +165,20 @@ def send(agent, tg, today=None, now=None, llm=None) -> bool:
         return _send(agent, tg, today or datetime.date.today(), now, llm)
 
 
-def _send(agent, tg, today, now, llm):
+def prepare(agent, today, now=None, llm=None):
+    """Today's friend part without sending it: {"text", "rows", "pick"} or None (off, already sent, nothing)."""
     if is_off(agent) or agent.store.get("friend:sent") == str(today):
-        return False
+        return None
     c = pick(agent, today, now)
     if not c:
-        return False
-    text = _esc(wording(agent, c, llm))
-    if c["kind"] == "followup":
-        mid = tg.send_buttons(text, [[("✅ Done", f"fr:d:{c['task']}"), ("📅 Tomorrow", f"fr:t:{c['task']}")]])
-    else:
-        mid = tg.send_buttons(text, [], plain=True) if _accepts_plain(tg) else tg.send_buttons(text, [])
-    if not mid:
-        print("[friend] could not send; the day is not used up")
-        return False
-    if c.get("task"):                                      # the check-ins leave this task alone for a while
+        return None
+    rows = [[("✅ Done", f"fr:d:{c['task']}"), ("📅 Tomorrow", f"fr:t:{c['task']}")]] if c["kind"] == "followup" else []
+    return {"text": _esc(wording(agent, c, llm)), "rows": rows, "pick": c}
+
+
+def mark_sent(agent, today, c):
+    """After it was really sent: today is used up, the item is not repeated, check-ins leave its task alone."""
+    if c.get("task"):
         nudged = _kv(agent, "nudge:seen", {})
         nudged[f"task:{c['task']}"] = str(today)
         agent.store.set("nudge:seen", json.dumps(nudged))
@@ -189,6 +188,20 @@ def _send(agent, tg, today, now, llm):
     agent.store.set("friend:seen", json.dumps(seen))
     agent.store.set("friend:sent", str(today))
     print(f"[friend] {c['kind']}: {c['key']}")
+
+
+def _send(agent, tg, today, now, llm):
+    part = prepare(agent, today, now, llm)
+    if not part:
+        return False
+    if part["rows"]:
+        mid = tg.send_buttons(part["text"], part["rows"])
+    else:
+        mid = tg.send_buttons(part["text"], [], plain=True) if _accepts_plain(tg) else tg.send_buttons(part["text"], [])
+    if not mid:
+        print("[friend] could not send; the day is not used up")
+        return False
+    mark_sent(agent, today, part["pick"])
     return True
 
 

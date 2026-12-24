@@ -52,6 +52,13 @@ def _run_job(agent, name):
             print("[scheduler] telegram_morning: Telegram is not configured")
             return True
         return briefing.send_morning(agent, tg) is not False
+    if name in ("practice_reminder", "friend", "evening_checkin") and getattr(agent, "is_bot", False):
+        from linda.skills import evening                   # one evening message instead of three
+        if evening.enabled(agent):
+            if name != "evening_checkin":
+                return True                                # folded into the evening message
+            tg = getattr(agent, "tg", None)
+            return evening.send(agent, tg) if tg is not None else True
     if name == "friend":                                   # evening: one friend message, at most
         from linda.skills import friend
         return friend.job(agent)
@@ -134,6 +141,13 @@ def run_due(cfg, store, agent, now, tries):
             elif name == "backup":                   # gave up for today: tell the user
                 from linda import backup
                 backup.alert(agent)
+    if now.hour * 60 + now.minute >= 9 * 60 + 30:   # the night's messages, if the 09:00 reminders didn't bring them
+        try:
+            from linda.skills import outbox
+            if outbox.pending(agent) and getattr(agent, "tg", None) is not None:
+                outbox.flush(agent, agent.tg, now)
+        except Exception as e:
+            print("[scheduler] outbox:", repr(e)[:100])
 
 
 def run_loop(cfg, store, agent):

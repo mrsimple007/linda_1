@@ -6,13 +6,13 @@ Settings (config.yaml `proactive`, all optional):
   remind_within_days: 7         list every task due within this many days (today included)
   overdue_days: 3               keep reminding about an overdue task for this many days
   phd_days: 10                  PhD positions (sheet rows without a status) whose deadline is this close
-  checkins: [3, 5]              check-ins a day (random count in this range, at random moments; [0, 0] = off)
+  checkins: [1, 1]              check-ins a day (random count in this range, at random moments; [0, 0] = off)
   checkin_hours: [9, 22]        the part of the day they may come in
   client_idle_days: 7           a client with no progress for this long is listed in the follow-ups
   review_finance: false         add money in / out to the weekly review (finance is PIN-protected in chat)"""
 import datetime, html, pathlib, re, sqlite3, time
 
-DEFAULTS = {"remind_within_days": 7, "overdue_days": 3, "phd_days": 10, "checkins": [3, 5], "checkin_hours": [9, 22], "client_idle_days": 7, "review_finance": False}
+DEFAULTS = {"remind_within_days": 7, "overdue_days": 3, "phd_days": 10, "checkins": [1, 1], "checkin_hours": [9, 22], "client_idle_days": 7, "review_finance": False}
 WEEK_KEY = "weekly_plans_until"        # store key: until when a reply counts as next week's plans
 WEEK_HINT = ("The user is answering the weekly review question 'what matters most next week'. Each plan they list "
              "is a NEW task (task_add, one call per plan; due only if they name a day). Never re-add an open task.")
@@ -343,6 +343,8 @@ def send_reminders(agent, tg=None, quiet=True):
         tg.send_styled(card[0], card[1], icon="📌")
     elif not quiet:
         tg.send_styled("Reminders", icon="📌", intro="Nothing due soon, nothing overdue, no PhD deadline close.")
+    from linda.skills import outbox                        # what the night kept (lessons, self-check): right after
+    outbox.flush(agent, tg, loud_first=not card)
     return True
 
 
