@@ -397,4 +397,12 @@ AD = "phd\n\nOffer Description\nFRESCI is seeking a Doctoral Candidate to join a
 t = LT.resolve({}, AD)[0]
 assert t.startswith("FRESCI is seeking a Doctoral Candidate"), t
 assert LT.resolve({}, "Job\nSenior ML Engineer at Acme\n" + "x " * 300)[0] == "Senior ML Engineer at Acme"
+
+# a pasted ad: its apply link is found in the text (an apply / join / career page first)
+AD2 = ("phd\nOffer Description\nFRESCI is seeking a Doctoral Candidate. See https://example.org/about and apply at "
+       "https://www.fre-sci.com/join-us\n" + "More text. " * 60)
+r2 = LT.resolve({}, AD2)
+assert r2[4] == "https://www.fre-sci.com/join-us", r2[4]
+assert LT.resolve({}, "Job\nML Engineer\nNo link here. " + "x " * 300)[4] == ""
+assert "send_buttons(\"\\n\".join(lines), buttons, here=True)" in open(LT.__file__).read()   # the card: where he wrote
 print("all phd tests passed")

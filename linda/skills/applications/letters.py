@@ -148,11 +148,19 @@ def _ad_title(text):
     return "the position"
 
 
+def _ad_link(text):
+    """The apply link in a pasted ad: an apply / join / career / job page first, else the last link in it."""
+    urls = [u.rstrip(").,;") for u in re.findall(r"https?://\S+", text)]
+    if not urls:
+        return ""
+    return next((u for u in urls if re.search(r"apply|join|career|job|vacanc|position|recruit", u, re.I)), urls[-1])
+
+
 def resolve(cfg, what):
     """'/norway letter …' argument -> (title, employer, ad text, reference, link, deadline date or None, short info)."""
     w = what.strip()
     if len(w) > 400:                                      # the ad itself, pasted
-        return _ad_title(w), "", w, "", "", _phd.ad_deadline(w), ""
+        return _ad_title(w), "", w, "", _ad_link(w), _phd.ad_deadline(w), ""
     m = re.search(r"jobbnorge\.no/\S*?(\d{5,7})", w) or re.fullmatch(r"(\d{5,7})", w)
     if m:
         jid = m[1]
@@ -271,7 +279,7 @@ def offer_email(agent, tg, what, letter=None, ref=None, force=False):
         lines.append(f"⚠️ The ad seems to want its online form: {esc(r['link'])}")
     buttons = [[("✅ Approve & send", f"em:a:{pid}")]] if r["to"] else []
     buttons.append([("📝 Save as draft", f"em:s:{pid}"), ("❌ Decline", f"em:d:{pid}")])
-    tg.send_buttons("\n".join(lines), buttons)
+    tg.send_buttons("\n".join(lines), buttons, here=True)   # where he sent the ad, not only the private chat
     return True
 
 

@@ -115,7 +115,7 @@ class TG:
     def __init__(self):
         self.cards, self.edits = [], []
 
-    def send_buttons(self, text, buttons, chat_id=None):
+    def send_buttons(self, text, buttons, chat_id=None, **kw):
         self.cards.append((text, buttons))
         return 1
 
