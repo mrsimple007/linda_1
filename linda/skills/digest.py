@@ -289,10 +289,21 @@ DONE_TAIL = re.compile(r"\n\s*(?:all\s+)?(?:done|finished|✅|готово|сд�
                        r"[\s!.✅]*$", re.I)
 
 
+def _lessons(agent, text):
+    try:
+        from linda.skills import lessons
+        b = lessons.block(agent, text)
+    except Exception as e:
+        print("[digest] lessons skipped:", repr(e)[:100])
+        b = ""
+    return b + "\n\n" if b else ""
+
+
 def plan(agent, text, llm, where="") -> dict | None:
     from linda.business.finance import llm_json
     obj = llm_json(llm, PLAN_SYSTEM.format(tools=_tool_lines()),
-                   f"CONTEXT:\n{_context(agent)}\n\n" + (f"WHERE:\n{where}\n\n" if where else "") + f"MESSAGE:\n{text}")
+                   f"CONTEXT:\n{_context(agent)}\n\n" + (f"WHERE:\n{where}\n\n" if where else "") + _lessons(agent, text)
+                   + f"MESSAGE:\n{text}")
     if not obj or not isinstance(obj.get("items"), list):
         return None
     from linda.tools.registry import SPEC

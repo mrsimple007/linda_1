@@ -160,4 +160,48 @@ assert L.signals(ag, TODAY)[-1]["kind"] == "fix" and L.signals(ag, TODAY)[-1]["c
 PF.button(ag, tg, "pf:u:abc", 1, 2)
 assert L.signals(ag, TODAY)[-1]["kind"] == "undo" and L.signals(ag, TODAY)[-1]["message"] == "plan text"
 
+# ---- 4. lessons reach the prompts (own slot, not the Telegram switch), counted once per message, never carried over
+from linda.brain import Brain  # noqa: E402
+from linda.skills import digest  # noqa: E402
+L.write(ag, "ideas-done-list", WHEN, "Tick every idea in the pasted list; never add them again.", "", "correction")
+seen = []
+
+
+class Msg_:
+    def __init__(self, c):
+        self.content, self.tool_calls = c, None
+
+
+class Prov:
+    name, enabled = "fake", True
+
+    def ready(self):
+        return True
+
+    def chat(self, msgs, tools, **kw):
+        seen.append(msgs[0]["content"])
+        return Msg_("ok")
+
+    def cool(self, e):
+        pass
+
+
+br = Brain(cfg, ag, FakeSpeaker(), None)
+br.providers, br.extra_rules = [Prov()], ""
+ag.brain = br
+uses0 = L.load_all(ag)[0]["uses"]
+br._agent_loop("• Add export\n\nqildim")
+assert "Lessons you learned from the owner" in seen[-1] and "(ideas-done-list)" in seen[-1]
+steps = br.last_max_steps
+br._agent_loop("what's the weather?")
+assert "Lessons you learned" not in seen[-1] and br.lessons == ""               # nothing carried over
+assert steps == br.last_max_steps == 4                                           # lessons never act as the Telegram switch
+assert L.load_all(ag)[0]["uses"] == uses0 + 1                                    # once per message, not per step
+got = []
+digest.plan(ag, "• a\n\ndone", lambda s, u: got.append(u) or '{"items": []}')
+assert "Lessons you learned" in got[-1] and got[-1].index("Lessons") < got[-1].index("MESSAGE:")
+sysp = []
+PF.analyze(ag, "plan.md", "done", "• a\n• b\n\nqildim", llm=lambda s, u: sysp.append(s) or "{}")
+assert "Lessons you learned" in sysp[-1]
+
 print("all lessons tests passed")

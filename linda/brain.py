@@ -170,6 +170,7 @@ class Brain:
         self.history, self.cancel, self._spoke = [], threading.Event(), False
         self.tool_log = []                                   # what the model said before a tool call, for the reply card
         self.extra_rules = ""                       # channel-specific rules (Telegram sets this)
+        self.lessons = ""                           # this message's lessons (linda/skills/lessons.py), never extra_rules
         self.blocked_until, self._announced = 0.0, 0.0
         if gemini is not None:
             if not getattr(gemini, "_quota_guarded", False):
@@ -279,6 +280,16 @@ class Brain:
             ag.k("need_internet")
 
     # ---- prompt --------------------------------------------------------
+    def _lessons_for(self, text):
+        """'\n\n' + the lessons that fit this message, or ''. Set fresh for every message: nothing carries over."""
+        try:
+            from linda.skills import lessons
+            self.lessons = lessons.block(self.agent, text)
+        except Exception as e:
+            print("[brain] lessons skipped:", repr(e)[:100])
+            self.lessons = ""
+        return "\n\n" + self.lessons if self.lessons else ""
+
     def _facts(self):
         try:
             return "Memory index (read any store with recall):\n" + tools.memory_index(self.agent)
@@ -382,6 +393,7 @@ class Brain:
                      if t in sent or (t == "client_add" and sent & providers_mod.CLIENT_TOOLS)]
             if extra:
                 system += " " + " ".join(extra)
+        system += self._lessons_for(text)
         msgs = [{"role": "system", "content": system}]
         n_hist = int(self.cfg["brain"].get("provider_history_turns", 2) or 0)       # follow-ups ("yes, add it") need the last turns
         n_hist = max(n_hist, 3) if think else n_hist
@@ -390,6 +402,7 @@ class Brain:
         msgs.append({"role": "user", "content": f"{text}\n\n[Reply in {L}.]"})
 
         max_steps = 8 if self.extra_rules else 4                     # Telegram: tools may come one per step
+        self.last_max_steps = max_steps
         for step in range(max_steps):
             tool_defs = defs if step < max_steps - 1 else None
             print(f"[loop] step {step}: ~{(len(json.dumps(msgs, default=str)) + len(json.dumps(defs))) // 4} tokens in, {len(defs)} tools")
@@ -486,6 +499,7 @@ class Brain:
         buf, calls, self._spoke = "", [], False
         ctx = tools.prefetch(self.agent, text, think=bool(THINK.search(text)))
         system = self._system() + (("\n\nStored data already searched for this message. Answer from it:\n" + ctx) if ctx else "")
+        system += self._lessons_for(text)
         for chunk in self.gemini.stream_tools(contents, system, self.decls,
                                               self.cfg["gemini"].get("brain_model") or None):
             if ev.is_set():
