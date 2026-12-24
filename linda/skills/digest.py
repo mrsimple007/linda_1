@@ -581,7 +581,7 @@ def handle(agent, tg, text, where="") -> bool:
         fc = getattr(agent, "finance_chat", None)
         if fc is not None:
             fc.pending = (held, fc.clock() + 600)            # one "yes" writes them all
-    agent._digest = {"ts": time.time(), "items": p["items"]}
+    agent._digest = {"ts": time.time(), "items": p["items"], "text": text}
 
     answer = ""
     saved_list = "\n".join(f"- {it['label']}" for it in p["items"] if it.get("ok")) or "(nothing)"

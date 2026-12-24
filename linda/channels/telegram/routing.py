@@ -200,6 +200,15 @@ def route(agent, tg, text):
     return m
 
 
+@handler(5)
+def lesson_signal(m):
+    """'no, that's wrong' after Linda's answer is noted for tonight's lessons; the message itself goes on as usual."""
+    from linda.skills import lessons
+    if not m.command:
+        lessons.on_message(m.agent, m.t)
+    return False
+
+
 @handler(10)
 def pointer(m):
     """'I want to apply for this' + the thing it points at, sent next: one request."""
@@ -269,7 +278,12 @@ def undo(m):
     which = digest.undo_command(m.t)
     if which is None or not getattr(m.agent, "_digest", None):
         return False
+    batch = getattr(m.agent, "_digest", None) or {}
+    labels = [it.get("label", "") for it in batch.get("items") or []]
     m.tg.send_styled("Undo", icon="↩️", intro="\n".join(digest.undo(m.agent, which)))
+    from linda.skills import lessons
+    lessons.signal(m.agent, "undo", message=batch.get("text", ""), undone=labels,
+                   which=str(which))
     return True
 
 
@@ -296,6 +310,8 @@ def document_fix(m):
     if not lines:
         return False
     m.tg.send_styled("Documents", icon="📎", intro=Html("Refiled:\n" + "\n".join(lines)), footer="/docs lists them")
+    from linda.skills import lessons
+    lessons.signal(m.agent, "fix", what="refiled a document Linda had filed", correction=m.t)
     return True
 
 

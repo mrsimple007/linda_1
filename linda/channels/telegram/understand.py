@@ -72,7 +72,7 @@ def handle(agent, tg, text, where="", here=None, hints=""):
             fc = getattr(agent, "finance_chat", None)
             if fc is not None:
                 fc.pending = (held, fc.clock() + 600)        # one "yes" writes them all
-        agent._digest = {"ts": time.time(), "items": items}
+        agent._digest = {"ts": time.time(), "items": items, "text": text}
     saved_log = list(brain.tool_log)
     # a tool that answered "error: ... call task_done / call me again with ..." wants a second look: that is the
     # agent loop's job (it reads the instruction and calls the right tool), so those items go there too

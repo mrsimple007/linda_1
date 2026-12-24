@@ -119,7 +119,7 @@ route("83000 taxi")
 assert ("card", "saved") in calls
 assert route("undo 2", digest_batch=True) == "undo" and route("undo 2") == "free_text"   # undo needs something saved
 assert route("applied") == "free_text"                                           # no letter written lately: chat
-assert [n for _, n, _ in R.HANDLERS][:4] == ["pointer", "project_file_reply", "finance_answer", "finance_answer_free"]
+assert [n for _, n, _ in R.HANDLERS][:5] == ["lesson_signal", "pointer", "project_file_reply", "finance_answer", "finance_answer_free"]
 assert R.HANDLERS[-1][1] == "free_text"
 
 

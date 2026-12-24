@@ -189,3 +189,68 @@ def block(agent, text) -> str:
         x.update(uses=x["uses"] + 1, last_used=today)
         _dump(agent, x)
     return HEAD + "\n" + "\n".join(f"- ({x['name']}) {x['rule']}" for x in found)
+
+
+# ---------------------------------------------------------------- signals (during the day, no AI)
+MAX_SIGNALS, SIGNAL_TEXT, WRONG_WINDOW_S = 50, 600, 600
+CORRECTION = re.compile(r"^\s*(?:no\b[,.!:]|no\s+(?:that|it|this|not)|wrong\b|not that\b|that'?s not\b|that'?s wrong|"
+                        r"it'?s wrong|noto['ʻ’]?g['ʻ’]?ri|yo['ʻ’]?q[,.!:]|неправильно|не то\b|нет[,.!:]|неверно)", re.I)
+YES_NO = re.compile(r"\byes\b.*\bno\b|\bno\b.*\byes\b|\?\s*$|\bha\b.*\byo['ʻ’]?q\b|\bда\b.*\bнет\b", re.I | re.S)
+
+
+def is_correction(text, prev_reply) -> bool:
+    """The owner says Linda got it wrong ('no, that's wrong', 'noto'g'ri', 'неправильно'). A 'no' that answers
+    Linda's own yes/no question is an answer, not a correction."""
+    t = (text or "").strip()
+    if not t or YES_NO.search((prev_reply or "").strip()[-300:]):
+        return False
+    return bool(CORRECTION.match(t))
+
+
+def signal(agent, kind, **data) -> None:
+    """Notes one correction for tonight's review (kv lessons:signals:<date>, the last MAX_SIGNALS). Never raises:
+    a note must never stop the message it came from."""
+    try:
+        _signal(agent, kind, data)
+    except Exception as e:
+        print("[lessons] signal:", repr(e)[:120])
+
+
+def _signal(agent, kind, data):
+    import json
+    import time
+    if is_off(agent):
+        return
+    key = f"lessons:signals:{datetime.date.today()}"
+    try:
+        items = json.loads(agent.store.get(key) or "[]")
+    except ValueError:
+        items = []
+    cut = lambda v: v[:SIGNAL_TEXT] if isinstance(v, str) else ([cut(x) for x in v] if isinstance(v, list) else v)  # noqa: E731
+    items.append({"kind": kind, "at": time.time(), **{k: cut(v) for k, v in data.items()}})
+    agent.store.set(key, json.dumps(items[-MAX_SIGNALS:], ensure_ascii=False))
+
+
+def signals(agent, day) -> list:
+    import json
+    try:
+        return json.loads(agent.store.get(f"lessons:signals:{day}") or "[]")
+    except ValueError:
+        return []
+
+
+def on_message(agent, text) -> None:
+    """Router hook: a correction of Linda's last Telegram answer (within WRONG_WINDOW_S) is noted. Never raises."""
+    try:
+        if is_off(agent):
+            return
+        from linda.memory import history
+        last = history.turns(agent.cfg, datetime.date.today(), "telegram")
+        if not last:
+            return
+        prev = last[-1]
+        age = (datetime.datetime.now() - datetime.datetime.fromisoformat(prev["ts"])).total_seconds()
+        if age <= WRONG_WINDOW_S and is_correction(text, prev["reply"]):
+            signal(agent, "wrong", message=prev["user_text"], reply=prev["reply"], correction=text)
+    except Exception as e:
+        print("[lessons] signal:", repr(e)[:120])

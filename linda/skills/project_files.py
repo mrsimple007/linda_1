@@ -308,7 +308,12 @@ def button(agent, tg, data, chat_id, message_id):
         tg.edit_message(chat_id, message_id, "This file was already handled.")
         return "Done before"
     if act == "p" and idx.isdigit() and int(idx) < len(meta["projects"]):
-        return finish(agent, tg, rid, meta["projects"][int(idx)], chat_id, message_id)
+        chosen = meta["projects"][int(idx)]
+        if meta["a"].get("guess") and chosen != meta["a"]["guess"]:
+            from linda.skills import lessons
+            lessons.signal(agent, "fix", what="project chosen over Linda's guess", guess=meta["a"]["guess"],
+                           chosen=chosen, title=meta["a"].get("title", ""))
+        return finish(agent, tg, rid, chosen, chat_id, message_id)
     if act == "n" and meta["a"].get("guess"):
         return finish(agent, tg, rid, meta["a"]["guess"], chat_id, message_id)
     saved = meta.get("saved")
@@ -318,6 +323,8 @@ def button(agent, tg, data, chat_id, message_id):
         if time.time() - meta["at"] > UNDO_S:
             tg.edit_message(chat_id, message_id, "Too late to undo this one: edit the project file instead.")
             return "Too late"
+        from linda.skills import lessons
+        lessons.signal(agent, "undo", message=meta["text"], undone=[f"{meta['name']} -> {saved['stem']}"])
         _forget(agent, meta)                              # before the file goes: sent again, it is saved again
         msg = undo(saved)
         for t in meta.get("tasks_made") or []:

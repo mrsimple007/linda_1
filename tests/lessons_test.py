@@ -92,4 +92,72 @@ assert (L.folder(ag) / "archive" / "ideas-done-list.md").exists() and L.load_all
 for p in L.folder(ag).glob("*.md"):
     p.unlink()
 
+# ---- 3. signals during the day: undo, "no, wrong", fixes (never change how the message is handled)
+assert L.is_correction("no, that's wrong", "Saved 2 of 2 ...")
+assert L.is_correction("noto'g'ri, bu driving uchun", "Saved") and L.is_correction("неправильно", "ok")
+assert L.is_correction("wrong project", "Task added")
+assert not L.is_correction("no", "Company entries (2) wait: reply yes to write them, no to drop them.")
+assert not L.is_correction("no", "Make them tasks?")
+assert not L.is_correction("no worries, thanks", "Done.") and not L.is_correction("Notes for tomorrow", "x")
+assert not L.is_correction("Nothing new today, just the plan for the week ahead and more", "x")
+L.signal(ag, "undo", message="🚀 quizzer\n• a\n\ndone", undone=["Idea for quizzer"])
+assert L.signals(ag, TODAY)[-1]["kind"] == "undo" and L.signals(ag, TODAY)[-1]["undone"] == ["Idea for quizzer"]
+for i in range(60):
+    L.signal(ag, "fix", what=str(i))
+assert len(L.signals(ag, TODAY)) == 50 and L.signals(ag, TODAY)[-1]["what"] == "59"
+ag.store.set(f"lessons:signals:{TODAY}", "")
+L.signal(ag, "undo", message="x" * 2000)
+assert len(L.signals(ag, TODAY)[-1]["message"]) == 600
+from linda.channels.telegram import routing  # noqa: E402
+from linda.channels.telegram import telegram as T  # noqa: E402
+
+
+class FakeTG:
+    def __init__(self):
+        self.out, self.edits = [], []
+
+    def send_buttons(self, html, rows, chat_id=None, here=False):
+        self.out.append((html, rows))
+        return 1
+
+    def edit_message(self, chat_id, mid, html, buttons=None):
+        self.edits.append((html, buttons))
+
+    def send(self, text):
+        self.out.append((text, []))
+
+    def send_styled(self, title, sections=(), footer="", icon="", intro=""):
+        self.out.append((str(intro), []))
+
+    def topic_id(self, key):
+        return None
+
+
+T._where.origin = ("1", None)
+tg = FakeTG()
+history.log_turn(cfg, "Tickets 15-18", "en", ["task_add"], "Task added: Tickets 15-18", channel="telegram")
+n0 = len(L.signals(ag, TODAY))
+assert routing.lesson_signal(routing.Msg(ag, tg, "no, that's wrong: it's the driving licence")) is False
+s = L.signals(ag, TODAY)[-1]
+assert len(L.signals(ag, TODAY)) == n0 + 1 and s["kind"] == "wrong" and s["message"] == "Tickets 15-18"
+assert s["correction"].startswith("no, that's wrong") and s["reply"].startswith("Task added")
+assert routing.lesson_signal(routing.Msg(ag, tg, "Buy bread")) is False and len(L.signals(ag, TODAY)) == n0 + 1
+assert [n for _, n, _ in routing.HANDLERS][0] == "lesson_signal"
+L.set_off(ag, True)
+L.signal(ag, "undo", message="m")
+assert len(L.signals(ag, TODAY)) == n0 + 1                                        # off: nothing noted
+L.set_off(ag, False)
+# the project-file undo and a project chosen over Linda's guess are noted
+from linda.skills import project_files as PF  # noqa: E402
+import json as _json  # noqa: E402
+meta = {"name": "your message", "text": "plan text", "a": {"guess": "Uzbek Europe", "tasks": [], "section": "info",
+        "title": "t", "project": None}, "at": __import__("time").time(), "projects": ["linda"], "typed": True}
+ag.store.set("pf:abc", _json.dumps(meta))
+(pathlib.Path(ag.data_dir) / "projects" / ".inbox").mkdir(parents=True, exist_ok=True)
+(pathlib.Path(ag.data_dir) / "projects" / ".inbox" / "abc").write_bytes(b"")
+PF.button(ag, tg, "pf:p:abc:0", 1, 2)
+assert L.signals(ag, TODAY)[-1]["kind"] == "fix" and L.signals(ag, TODAY)[-1]["chosen"] == "linda"
+PF.button(ag, tg, "pf:u:abc", 1, 2)
+assert L.signals(ag, TODAY)[-1]["kind"] == "undo" and L.signals(ag, TODAY)[-1]["message"] == "plan text"
+
 print("all lessons tests passed")
