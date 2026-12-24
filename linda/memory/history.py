@@ -11,7 +11,11 @@ def _db(cfg):
     p = pathlib.Path(cfg["db_path"])
     con = sqlite3.connect(p if p.is_absolute() else ROOT / p, timeout=10)
     con.execute("create table if not exists history(id integer primary key, ts text, lang text, "
-                "user_text text, tools text, reply text)")
+                "user_text text, tools text, reply text, channel text)")
+    try:                                                   # a database from before the channel column
+        con.execute("alter table history add column channel text")
+    except sqlite3.OperationalError:
+        pass
     return con
 
 
@@ -35,8 +39,9 @@ def log_turn(cfg, text, lang, tools_used, reply, channel=""):
         with _lock:
             con = _db(cfg)
             try:
-                con.execute("insert into history(ts, lang, user_text, tools, reply) values (?,?,?,?,?)",
-                            (now.isoformat(timespec="seconds"), lang, text, json.dumps(list(tools_used)), reply))
+                con.execute("insert into history(ts, lang, user_text, tools, reply, channel) values (?,?,?,?,?,?)",
+                            (now.isoformat(timespec="seconds"), lang, text, json.dumps(list(tools_used)), reply,
+                             channel or None))
                 con.commit()
             finally:
                 con.close()
@@ -51,6 +56,27 @@ def log_turn(cfg, text, lang, tools_used, reply, channel=""):
                          f"  - **Linda:** {reply}\n\n")
     except Exception as e:
         print("[history] could not save:", repr(e))
+
+
+def turns(cfg, day, channel=None):
+    """The turns of one day, oldest first: [{ts, user_text, tools, reply, channel}]; channel=None: every channel."""
+    with _lock:
+        con = _db(cfg)
+        try:
+            rows = con.execute("select ts, user_text, tools, reply, channel from history where ts >= ? and ts < ? "
+                               "order by id", (f"{day}T00:00", f"{day + datetime.timedelta(days=1)}T00:00")).fetchall()
+        finally:
+            con.close()
+    out = []
+    for ts, text, used, reply, ch in rows:
+        if channel and ch != channel:
+            continue
+        try:
+            used = json.loads(used or "[]")
+        except ValueError:
+            used = []
+        out.append({"ts": ts, "user_text": text, "tools": used, "reply": reply, "channel": ch})
+    return out
 
 
 STOP = set("the a an and or to of in on for with about did i you me my we what when where who how is was were "
