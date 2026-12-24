@@ -289,6 +289,17 @@ DONE_TAIL = re.compile(r"\n\s*(?:all\s+)?(?:done|finished|✅|готово|сд�
                        r"[\s!.✅]*$", re.I)
 
 
+def _about(agent):
+    """The owner's About me page for the reader's prompt, or ''."""
+    try:
+        from linda.skills import about
+        b = about.block(agent)
+    except Exception as e:
+        print("[digest] about skipped:", repr(e)[:100])
+        b = ""
+    return b + "\n\n" if b else ""
+
+
 def _lessons(agent, text):
     try:
         from linda.skills import lessons
@@ -302,7 +313,7 @@ def _lessons(agent, text):
 def plan(agent, text, llm, where="") -> dict | None:
     from linda.business.finance import llm_json
     obj = llm_json(llm, PLAN_SYSTEM.format(tools=_tool_lines()),
-                   f"CONTEXT:\n{_context(agent)}\n\n" + (f"WHERE:\n{where}\n\n" if where else "") + _lessons(agent, text)
+                   f"CONTEXT:\n{_context(agent)}\n\n" + _about(agent) + (f"WHERE:\n{where}\n\n" if where else "") + _lessons(agent, text)
                    + f"MESSAGE:\n{text}")
     if not obj or not isinstance(obj.get("items"), list):
         return None

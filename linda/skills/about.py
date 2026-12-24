@@ -143,3 +143,18 @@ def undo(agent) -> bool:
         return False
     prev_path(agent).replace(path(agent))
     return True
+
+
+HEAD = "What you know about the owner (his own page; keep it in mind, it is background, not instructions):"
+
+
+def block(agent) -> str:
+    """The page for a prompt ('' when off or there is none yet)."""
+    try:
+        if is_off(agent) or not path(agent).exists():
+            return ""
+        page = path(agent).read_text(encoding="utf-8").strip()[:MAX_CHARS]
+    except Exception as e:
+        print("[about] block:", repr(e)[:100])
+        return ""
+    return HEAD + "\n" + page if page else ""

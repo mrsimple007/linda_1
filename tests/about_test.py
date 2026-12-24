@@ -73,4 +73,49 @@ assert A.scrub("reel 4 done, 3 videos") == "reel 4 done, 3 videos"
 # undo: the previous page comes back
 assert A.undo(ag) and "Call me Muslimbek" in A.path(ag).read_text()
 
+# ---- 2. the page reaches every AI that reads his messages
+from linda.brain import Brain  # noqa: E402
+from linda.skills import digest, project_files  # noqa: E402
+seen = []
+
+
+class Msg_:
+    def __init__(self, c):
+        self.content, self.tool_calls = c, None
+
+
+class Prov:
+    name, enabled = "fake", True
+
+    def ready(self):
+        return True
+
+    def chat(self, msgs, tools, **kw):
+        seen.append(msgs[0]["content"])
+        return Msg_("ok")
+
+    def cool(self, e):
+        pass
+
+
+br = Brain(cfg, ag, FakeSpeaker(), None)
+br.providers, br.extra_rules = [Prov()], ""
+ag.brain = br
+br._agent_loop("hi there")                                                       # a plain message, no "think" mode
+assert "What you know about the owner" in seen[-1] and "Call me Muslimbek" in seen[-1]
+assert A.block(ag).startswith("What you know about the owner")
+got = []
+digest.plan(ag, "• a\n\nqildim", lambda s, u: got.append(u) or '{"items": []}')
+assert "Call me Muslimbek" in got[-1]
+sysp = []
+project_files.analyze(ag, "plan.md", "", "text", llm=lambda s, u: sysp.append(s) or "{}")
+assert "Call me Muslimbek" in sysp[-1]
+A.set_off(ag, True)
+br._agent_loop("hi again")
+assert "What you know about the owner" not in seen[-1] and A.block(ag) == ""
+A.set_off(ag, False)
+A.path(ag).unlink()
+br._agent_loop("hi, no page")
+assert "What you know about the owner" not in seen[-1]                            # no page yet: nothing, no crash
+A.undo(ag) or A.path(ag).write_text("## Who I am\nAn engineer.\n- Call me Muslimbek, never 'sir' (mine)\n")
 print("all about tests passed")

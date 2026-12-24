@@ -290,6 +290,16 @@ class Brain:
             self.lessons = ""
         return "\n\n" + self.lessons if self.lessons else ""
 
+    def _about_for(self):
+        """'\n\n' + the owner's About me page, or ''."""
+        try:
+            from linda.skills import about
+            b = about.block(self.agent)
+        except Exception as e:
+            print("[brain] about skipped:", repr(e)[:100])
+            b = ""
+        return "\n\n" + b if b else ""
+
     def _facts(self):
         try:
             return "Memory index (read any store with recall):\n" + tools.memory_index(self.agent)
@@ -393,7 +403,7 @@ class Brain:
                      if t in sent or (t == "client_add" and sent & providers_mod.CLIENT_TOOLS)]
             if extra:
                 system += " " + " ".join(extra)
-        system += self._lessons_for(text)
+        system += self._about_for() + self._lessons_for(text)
         msgs = [{"role": "system", "content": system}]
         n_hist = int(self.cfg["brain"].get("provider_history_turns", 2) or 0)       # follow-ups ("yes, add it") need the last turns
         n_hist = max(n_hist, 3) if think else n_hist
@@ -499,7 +509,7 @@ class Brain:
         buf, calls, self._spoke = "", [], False
         ctx = tools.prefetch(self.agent, text, think=bool(THINK.search(text)))
         system = self._system() + (("\n\nStored data already searched for this message. Answer from it:\n" + ctx) if ctx else "")
-        system += self._lessons_for(text)
+        system += self._about_for() + self._lessons_for(text)
         for chunk in self.gemini.stream_tools(contents, system, self.decls,
                                               self.cfg["gemini"].get("brain_model") or None):
             if ev.is_set():
