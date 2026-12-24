@@ -175,18 +175,20 @@ ag.providers = [Prov("gemini-1", "flash"), Prov("gemini-2", "flash"), Prov("groq
 groups = E.model_groups(ag)
 assert groups == [["gemini-1", "gemini-2"], ["groq"], ["openrouter-1"]], groups
 scores = {"gemini-1": 1, "groq": 0, "openrouter-1": 1}
+_real_run = E.run
 E.run = (lambda real: (lambda agent, cases=None, force=None:
                        {"total": 2, "passed": scores[force[0]] + (1 if force[0] != "groq" else 0), "by_group": {},
                         "failures": [], "stale": [], "calls": 2}))(E.run)
 E.command(ag, tg, "models")
 html, rows = tg.out[-1]
-assert "3 models" in html and "OpenRouter" in html and rows == [[("▶️ Compare", "ev:m")]]
+assert "3 models" in html and "OpenRouter" in html and rows == [[("▶️ Compare", "ev:m"), ("▶️ Without OpenRouter", "ev:n")]]
 E.button(ag, tg, "ev:m", 1, 2)
 html, rows = tg.out[-1]
 assert html.splitlines()[1].startswith("1. gemini-1") and "groq 0/2" in html, html
 assert rows == [[("✅ Use this order", "ev:r")]]
 E.button(ag, tg, "ev:r", 1, 2)
-assert json.loads(ag.store.get("llm:route:reader")) == ["gemini-1", "gemini-2", "openrouter-1", "groq"]
+assert json.loads(ag.store.get("llm:route:reader")) == ["gemini-1", "gemini-2", "groq", "openrouter-1"]   # OpenRouter last
+E.run = _real_run
 # ---- 7. wired in: the Sunday job, the weekly report, the commands
 from linda import config as C, scheduler as S  # noqa: E402
 assert S.JOB_ACTIONS["eval"] == "eval"
@@ -197,5 +199,84 @@ secs = dict(weekly_report.sections(ag, datetime.date.today() - datetime.timedelt
 assert "🧪 Test set: 5/6 right" in secs["🧠 Learning"]
 from linda.channels.telegram import common as CM, routing  # noqa: E402
 assert "eval" in CM._DESC and routing.on_telegram_button(ag, tg, "ev:r", 1, 2) is not None
+
+# ---- 8. fixes from the review
+import threading  # noqa: E402
+import time as _t  # noqa: E402
+ag.providers = ["fake-provider"]
+# I1: the Sunday job never blocks the scheduler: it starts the run in the background and returns
+spawned = []
+E._spawn = lambda fn: spawned.append(fn)
+assert E.job(ag) is True and len(spawned) == 1
+E._spawn = lambda fn: fn()
+# I6: only tools known to be safe run in the sandbox; anything else (chess, lamp, new tools) is recorded
+assert "task_add" in E.SAFE and "chess" not in E.SAFE and "smart_home" not in E.SAFE
+import linda.tools as LT  # noqa: E402
+with E.sandbox(ag) as sb:
+    ran, real_exec = [], LT.execute
+    LT.execute = lambda *a, **k: ran.append(a[1])
+    for name in ("chess", "chess_coach", "some_new_tool", "save_note"):
+        sb.brain._call(name, {"text": "x", "file": "ideas"}, "x")
+    LT.execute = real_exec
+    assert ran == ["save_note"], ran
+    # I4: nothing carries over from one case to the next
+    sb.brain.history = [("user", "old"), ("model", "old")]
+    sb.pending_actions = [("risky", {})]
+    sb.lang = "ru"
+    PLAN.update(items=[{"tool": "task_add", "args": {"title": "Tickets 15-18", "project": "drivers-licence-preparation",
+                                                      "due": "2027-01-02"}, "label": "Tickets"}])
+    seen_state = []
+    real_handle = understand.handle
+    understand.handle = lambda a, *x, **k: seen_state.append((list(a.brain.history), list(a.pending_actions or []), a.lang)) or real_handle(a, *x, **k)
+    E.run_case(sb, dict(ok_case, id="s1", text="state check"))
+    understand.handle = real_handle
+    assert seen_state == [([], [], "en")], seen_state
+    # I5: no answer from a busy model is not scored as a wrong answer
+    common.llm_text = lambda agent, system, user, temp=0.2, **kw: ""                       # every model busy
+    r = E.run_case(sb, dict(ok_case, id="s2", text="busy check"))
+    assert r.get("no_answer") and not r["passed"], r
+    common.llm_text = lambda agent, system, user, temp=0.2, **kw: json.dumps(PLAN) if "file ONE long message" in system else ""
+# I3: the sandbox's memory folder is for its own thread only: a real save meanwhile lands in the real folder
+real_dir = memory_files._dir
+inside = threading.Event()
+release = threading.Event()
+def hold():                                                                                  # noqa: E306
+    with E.sandbox(ag) as sb2, E._isolated(sb2):
+        inside.set()
+        release.wait(5)
+th = threading.Thread(target=hold)
+th.start()
+inside.wait(5)
+assert memory_files._path("ideas").parent == real_dir                                        # another thread: real
+release.set()
+th.join()
+assert memory_files._dir == real_dir
+# I2: an eval waits between cases while a real message is waiting for its turn
+from linda.channels.telegram import routing  # noqa: E402
+done = []
+routing.REAL_WAITING.add()
+t2 = threading.Thread(target=lambda: done.append(E.run(ag, [ok_case])))
+t2.start()
+_t.sleep(0.8)
+assert not done                                                                              # held back
+routing.REAL_WAITING.done()
+t2.join(20)
+assert done and done[0]["total"] == 1
+# I5: in a model comparison the chat loop uses the same forced models too
+with E.sandbox(ag, force=["fake-provider"]) as sb3:
+    assert sb3.brain.providers == ["fake-provider"]
+# I7: OpenRouter can be left out of a comparison, and never goes first by itself when an order is applied
+class Prov:                                                                                  # noqa: E306
+    def __init__(self, name, model):
+        self.name, self.model, self.base_url, self.enabled = name, model, "https://x/", True
+ag.providers = [Prov("gemini-1", "flash"), Prov("groq", "oss"), Prov("openrouter-1", "big:free")]
+tg = TG()
+E.command(ag, tg, "models")
+assert tg.out[-1][1] == [[("▶️ Compare", "ev:m"), ("▶️ Without OpenRouter", "ev:n")]], tg.out[-1][1]
+assert [g[0] for g in E.model_groups(ag, openrouter=False)] == ["gemini-1", "groq"]
+ag.store.set("eval:order", json.dumps(["openrouter-1", "gemini-1", "groq"]))
+E.button(ag, tg, "ev:r", 1, 2)
+assert json.loads(ag.store.get("llm:route:reader")) == ["gemini-1", "groq", "openrouter-1"]
+assert "OpenRouter" in tg.edits[-1][0]
 
 print("all eval tests passed")

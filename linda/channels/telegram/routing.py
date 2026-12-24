@@ -115,9 +115,36 @@ def on_telegram_text(agent, tg, text):
     return _handle_text(agent, tg, t)
 
 
+class _Waiting:
+    """How many real messages wait for _HANDLE_LOCK (an eval run lets them go first)."""
+    def __init__(self):
+        self._n, self._lock = 0, threading.Lock()
+
+    def add(self):
+        with self._lock:
+            self._n += 1
+
+    def done(self):
+        with self._lock:
+            self._n = max(0, self._n - 1)
+
+    def count(self):
+        return self._n
+
+
+REAL_WAITING = _Waiting()
+
+
 def _handle_text(agent, tg, text):
-    with _HANDLE_LOCK:
+    REAL_WAITING.add()
+    try:
+        _HANDLE_LOCK.acquire()
+    finally:
+        REAL_WAITING.done()
+    try:
         return _handle_text_locked(agent, tg, text)
+    finally:
+        _HANDLE_LOCK.release()
 
 
 def _handle_text_locked(agent, tg, text):

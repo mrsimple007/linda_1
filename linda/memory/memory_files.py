@@ -3,13 +3,25 @@ Called from tools.py:   memory_files.handle(agent, tool_name, args)   for save_n
 Also:                   init(cfg) at startup, context() = the three files as plain text for the LLM prompt.
 New entries go under their section heading (e.g. "## Yearly") or, without one, under "## Added by Linda",
 in the format the UI already shows (ideas: "### Title" + "- **Status:** raw")."""
-import datetime, difflib, pathlib, re, shutil, threading
+import contextlib, datetime, difflib, pathlib, re, shutil, threading
 try:
     from linda.config import ROOT
 except ImportError:                                           # standalone use
     ROOT = pathlib.Path(".")
 
 _dir = None
+_local = threading.local()                                 # .dir: this thread's folder (the eval sandbox), else _dir
+
+
+@contextlib.contextmanager
+def use(folder):
+    """For this thread only, the memory files live in `folder` (other threads keep the real one)."""
+    old = getattr(_local, "dir", None)
+    _local.dir = pathlib.Path(folder)
+    try:
+        yield
+    finally:
+        _local.dir = old
 FILES = {"profile": "profile.md", "goals": "goals.md", "ideas": "ideas.md", "decisions": "decisions.md"}
 DEFAULT = "Added by Linda"
 PHRASES = {
@@ -28,9 +40,10 @@ def init(cfg):
 
 
 def _path(file):
-    if _dir is None:
+    d = getattr(_local, "dir", None) or _dir
+    if d is None:
         raise RuntimeError("memory_files.init(cfg) was not called")
-    return _dir / FILES[file]
+    return d / FILES[file]
 
 def _kind(v):
     v = str(v or "").lower()
@@ -194,12 +207,11 @@ def run_tool(name, args, docs=None):
 
 def handle(agent, name, args):
     """Run a memory tool and say the result in the user's language."""
-    global _dir
-    if getattr(agent, "data_dir", None):
-        _dir = pathlib.Path(agent.data_dir)          # always the same folder as projects/, tasks.md, journal/
     if name != "complete_goal" and _kind(args.get("file")) is None:
         return agent.k("error")
-    result = run_tool(name, args, docs=getattr(agent, "docs", None))
+    folder = getattr(agent, "data_dir", None)              # always the agent's own folder (projects/, tasks.md...)
+    with (use(folder) if folder else contextlib.nullcontext()):   # this thread only: never moves another's files
+        result = run_tool(name, args, docs=getattr(agent, "docs", None))
     key = ("exists" if result == "already saved" else "nomatch" if result.startswith("no ")
            else {"save_note": "saved", "complete_goal": "goal", "remove_note": "removed"}[name])
     agent.say(PHRASES[key].get(agent.lang, PHRASES[key]["en"]), agent.lang)

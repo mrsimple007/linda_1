@@ -91,10 +91,12 @@ def draft(agent, days=30, limit=80) -> int:
 
 
 # ---------------------------------------------------------------- the sandbox
-# tools that act outside Linda's own files and database: recorded in a sandbox, never run
-EXTERNAL = {"mac", "open_app", "smart_home", "music", "volume", "timer", "telegram_send", "clipboard", "calendar_add",
-            "calendar_undo", "battery", "tune", "process_download", "birthday_greeting", "quiz", "client_add",
-            "client_update", "client_undo"}
+# the only tools that run in a sandbox: they touch nothing but Linda's own files and database (copied). Every other
+# tool (the lamp, the Mac, chess windows, Sheets, the web, any tool added later) is recorded, never run.
+SAFE = {"task_add", "task_done", "task_list", "log_progress", "save_note", "journal_add", "save_reference",
+        "remember", "remove_note", "read_note", "search_notes", "read_reference", "query_data", "add_birthday",
+        "delete_birthday", "list_birthdays", "birthday_lookup", "practice_log", "practice_delete", "song_add",
+        "song_status", "song_suggest", "log_driving", "complete_goal", "stats", "plan", "time"}
 
 
 class Quiet:
@@ -119,7 +121,7 @@ class CaptureTG:
 
 
 @contextlib.contextmanager
-def sandbox(agent):
+def sandbox(agent, force=None):
     """A copy of the database and the data folder, a new Agent and Brain on them that share the live AI chain, a
     capturing Telegram, and the outside-world tools disabled. Deleted afterwards."""
     from linda.agent import Agent
@@ -137,6 +139,8 @@ def sandbox(agent):
         sb = Agent(cfg, Store(str(db)), Quiet(), None, None, tg=CaptureTG())
         brain = Brain(cfg, sb, Quiet(), None, set_lang=lambda c: None)
         live = list(getattr(agent, "providers", None) or [])
+        if force:                                          # a model comparison: the chat loop uses only these too
+            live = [p for n in force for p in live if getattr(p, "name", p) == n]
         brain.providers = sb.providers = live
         if live and not brain.oa_tools:
             from linda.providers import openai_tools
@@ -144,7 +148,7 @@ def sandbox(agent):
         real_call = brain._call
 
         def call(name, args, text):
-            if name in EXTERNAL:
+            if name not in SAFE:
                 brain.tool_log.append((name, args, "sandbox: not run"))
                 return "done (sandbox: not run)"
             return real_call(name, args, text)
@@ -162,14 +166,9 @@ def _isolated(sb):
     from linda.channels.telegram import routing
     from linda.channels.telegram.telegram import restore
     from linda.memory import memory_files
-    with routing._HANDLE_LOCK:
-        old = memory_files._dir
-        memory_files.init(sb.cfg)
-        try:
-            with restore((None, [], None, set(), None)):
-                yield
-        finally:
-            memory_files._dir = old
+    with routing._HANDLE_LOCK, memory_files.use(sb.data_dir):
+        with restore((None, [], None, set(), None)):
+            yield
 
 
 def _project_of(args):
@@ -192,11 +191,18 @@ def run_case(sb, case) -> dict:
     where = f"Written in the topic: {TOPICS[here][0]}" if here in TOPICS else ""
     with _isolated(sb):
         sb._digest = None
-        sb.brain.tool_log = []
+        sb.brain.tool_log, sb.brain.history = [], []
+        sb.pending_actions, sb.lang = [], "en"
+        sb.quiz = sb.chess = None
+        queued = len(sb.store.get("understand:queue") or "")
         try:
             understand.handle(sb, sb.tg, case["text"], where, here)
         except Exception as e:
             out["why"] = f"crashed: {repr(e)[:150]}"
+            return out
+        if len(sb.store.get("understand:queue") or "") > queued:
+            sb.store.set("understand:queue", "[]")
+            out.update(no_answer=True, why="no model answered (busy or rate-limited)")
             return out
         calls = [(n, a if isinstance(a, dict) else {}) for n, a, _ in sb.brain.tool_log]
         calls += [(it["tool"], it["args"]) for it in ((sb._digest or {}).get("items") or [])
@@ -232,6 +238,17 @@ def run_case(sb, case) -> dict:
     return out
 
 
+REAL_WAIT_MAX_S = 600
+
+
+def _yield_to_real():
+    """Before each case: while a real message waits for its turn, the eval waits (real messages first)."""
+    from linda.channels.telegram import routing
+    t0 = __import__("time").time()
+    while routing.REAL_WAITING.count() and __import__("time").time() - t0 < REAL_WAIT_MAX_S:
+        __import__("time").sleep(0.2)
+
+
 def _calls_now():
     from linda import llm_gateway
     return sum(a + b for a, b in llm_gateway.STATS.values())
@@ -240,15 +257,16 @@ def _calls_now():
 def run(agent, cases=None, force=None) -> dict:
     """Every confirmed case (or the given ones) in one sandbox. force: the provider names to use, in order."""
     cases = load_cases(agent) if cases is None else cases
-    res = {"total": 0, "passed": 0, "by_group": {}, "failures": [], "stale": [], "calls": 0}
+    res = {"total": 0, "passed": 0, "by_group": {}, "failures": [], "stale": [], "no_answer": [], "calls": 0}
     start = _calls_now()
     from linda import llm_gateway
-    forced = llm_gateway.force(force) if force and hasattr(llm_gateway, "force") else contextlib.nullcontext()
-    with sandbox(agent) as sb, forced:
+    forced = llm_gateway.force(force) if force else contextlib.nullcontext()
+    with sandbox(agent, force) as sb, forced:
         for c in cases:
+            _yield_to_real()
             r = run_case(sb, c)
-            if r.get("stale"):
-                res["stale"].append(r)
+            if r.get("stale") or r.get("no_answer"):
+                res["stale" if r.get("stale") else "no_answer"].append(r)
                 continue
             g = res["by_group"].setdefault(r["group"], [0, 0])
             g[1] += 1
@@ -271,6 +289,8 @@ def score_line(res) -> str:
         line += f" · worst: {g} {p}/{n}"
     if res["stale"]:
         line += f" · {len(res['stale'])} stale case" + ("s" if len(res["stale"]) > 1 else "")
+    if res.get("no_answer"):
+        line += f" · {len(res['no_answer'])} not answered (busy)"
     return line
 
 
@@ -333,28 +353,30 @@ def command(agent, tg, rest="") -> None:
         groups = model_groups(agent)
         warn = (" OpenRouter's free models allow about 50 requests a day: this uses some of them."
                 if any(g[0].startswith("openrouter") for g in groups) else "")
+        row = [("▶️ Compare", "ev:m")] + ([("▶️ Without OpenRouter", "ev:n")] if warn else [])
         tg.send_buttons(f"This compares {len(groups)} models on {len(cases)} cases: about "
-                        f"{len(groups) * len(cases) * CALLS_PER_CASE} AI calls.{warn}", [[("▶️ Compare", "ev:m")]],
-                        here=True)
+                        f"{len(groups) * len(cases) * CALLS_PER_CASE} AI calls.{warn}", [row], here=True)
         return
     tg.send_buttons(f"This runs {len(cases)} cases in a sandbox (nothing real is saved): about "
                     f"{len(cases) * CALLS_PER_CASE} AI calls.", [[("▶️ Run", "ev:g")]], here=True)
 
 
-def model_groups(agent) -> list:
+def model_groups(agent, openrouter=True) -> list:
     """The free providers grouped by model (keys of one model together), in the configured order."""
     from linda.llm_gateway import _model
     groups = {}
     for p in getattr(agent, "providers", None) or []:
+        if not openrouter and p.name.startswith("openrouter"):
+            continue
         if getattr(p, "enabled", True):
             groups.setdefault(_model(p), []).append(p.name)
     return list(groups.values())
 
 
-def compare(agent, cases=None) -> list:
+def compare(agent, cases=None, openrouter=True) -> list:
     """[(names, passed, total)] best first (ties keep the configured order)."""
     rows = []
-    for names in model_groups(agent):
+    for names in model_groups(agent, openrouter):
         res = run(agent, cases, force=names)
         rows.append((names, res["passed"], res["total"]))
     return sorted(rows, key=lambda r: -(r[1] / r[2] if r[2] else 0))
@@ -372,11 +394,11 @@ def button(agent, tg, data, chat_id, message_id) -> str:
             tg.send(_card(res))
         _in_background(tg, go)
         return "Running"
-    if act == "m":
+    if act in ("m", "n"):
         tg.edit_message(chat_id, message_id, "🧪 Comparing the models… I'll send the table here.")
 
         def go():
-            rows = compare(agent)
+            rows = compare(agent, openrouter=act == "m")
             agent.store.set("eval:order", json.dumps([n for names, _, _ in rows for n in names]))
             lines = ["🧪 Models on your test set (best first):"]
             for i, (names, p, t) in enumerate(rows, 1):
@@ -391,8 +413,11 @@ def button(agent, tg, data, chat_id, message_id) -> str:
         if not order:
             tg.edit_message(chat_id, message_id, "Run /eval models first.")
             return "Nothing to apply"
+        order = [n for n in order if not n.startswith("openrouter")] + [n for n in order if n.startswith("openrouter")]
         llm_gateway.set_route(agent, "reader", order)
-        tg.edit_message(chat_id, message_id, "✅ The reader now tries: " + ", ".join(order))
+        tg.edit_message(chat_id, message_id, "✅ The reader now tries: " + ", ".join(order)
+                        + (" (OpenRouter last: its free limit is about 50 a day)" if any(
+                            n.startswith("openrouter") for n in order) else ""))
         return "Applied"
     return ""
 
@@ -405,7 +430,7 @@ def job(agent) -> bool:
         print("[eval] job:", e)
         return True
     if cases:
-        _remember(agent, run(agent, cases))
+        _spawn(lambda: _remember(agent, run(agent, cases)))   # never blocks the scheduler (reminders, retries)
     return True
 
 
