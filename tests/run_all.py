@@ -1,4 +1,4 @@
-"""Every offline test, one command: python tests/run_all.py   (exit 1 if any fails). GitHub Actions runs it on push.
+"""Every offline test, one command: python tests/run_all.py   (exit 1 if any fails). Run it before every push (no CI).
 stt_smoke.py is left out: it needs the local Whisper model and a microphone."""
 import pathlib
 import subprocess
