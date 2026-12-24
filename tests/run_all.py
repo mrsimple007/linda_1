@@ -8,7 +8,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 TESTS = ["router_test", "understand_test", "digest_test", "telegram_topics_test", "topics_features_test",
          "telegram_backlog_test", "phd_test", "clients_test", "finance_test", "progress_dates_test", "chess_coach_test",
-         "test_safety", "test_server", "health_test", "gateway_test", "inbox_test", "apply_email_test", "index_test", "payments_test", "whats_new_test", "weekly_report_test", "receipts_test", "project_files_test", "lessons_test", "eval_test", "about_test", "selfcheck_test", "friend_test", "quiet_test", "package_test", "names_test", "smoke", "smoke_v3"]
+         "test_safety", "test_server", "health_test", "gateway_test", "inbox_test", "apply_email_test", "index_test", "payments_test", "whats_new_test", "weekly_report_test", "receipts_test", "project_files_test", "lessons_test", "eval_test", "about_test", "selfcheck_test", "friend_test", "quiet_test", "package_test", "job_ad_test", "names_test", "smoke", "smoke_v3"]
 
 failed = []
 for name in TESTS:

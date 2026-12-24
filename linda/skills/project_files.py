@@ -62,6 +62,9 @@ def wants(tg, name, caption=""):
     from linda.channels.telegram.telegram import written_in
     if pathlib.Path(name).suffix.lower() not in EXT:
         return False
+    from linda.skills.applications import intent
+    if intent.is_job_ad(caption):                         # an ad says "project" too: it goes to the ad step
+        return False
     return written_in(tg) == "projects" or bool(PROJECT_WORDS.search(caption or ""))
 
 

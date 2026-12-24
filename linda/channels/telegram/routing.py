@@ -240,6 +240,66 @@ def lesson_signal(m):
     return False
 
 
+@handler(7)
+def job_ad(m):
+    """A job / PhD ad, however it came: what he wants is read from the whole message before any other rule. A letter
+    wish anywhere → handed on as /letter; 'save' → kept as a note; no clear wish → one-tap question (never a guess)."""
+    from linda.skills.applications import intent
+    if m.command or m.fin_pending or not intent.is_job_ad(m.t):
+        return False
+    w = intent.decide(m.t, agent=m.agent)
+    ad = intent.ad_text(m.t)
+    if w == "letter":
+        m.t = "/letter " + ad                              # the letter flow: letter, package, email card
+        return False
+    if w == "save":
+        return _save_ad(m.agent, m.tg, ad)
+    import json
+    import time
+    rid = format(int(time.time() * 1000) % 0xFFFFFFFF, "x")
+    m.agent.store.set(f"jobad:{rid}", json.dumps({"ad": ad, "at": time.time()}, ensure_ascii=False))
+    first = next((l for l in ad.splitlines() if l.strip()), "")[:90]
+    m.tg.send_buttons(f"💼 This looks like a job ad: <i>{esc(first)}</i>\nWhat should I do with it?",
+                      [[("✍️ Letter + package", f"ja:l:{rid}"), ("💾 Save the ad", f"ja:s:{rid}"),
+                        ("✖ Nothing", f"ja:n:{rid}")]], here=True)
+    return True
+
+
+def _save_ad(agent, tg, ad):
+    from linda.memory import reference
+    from linda.channels.telegram.news import muted
+    with muted(agent, ad):
+        reference.save_reference(agent, {"topic": "job ads", "text": ad}, ad)
+    first = next((l for l in ad.splitlines() if l.strip()), "")[:90]
+    tg.send_buttons(f"💾 Saved the ad in your notes (job ads): <i>{esc(first)}</i>", [], here=True)
+    return True
+
+
+def job_ad_button(agent, tg, data, chat_id, message_id):
+    """ja:l / ja:s / ja:n on the 'this looks like a job ad' question."""
+    import json
+    try:
+        _, act, rid = data.split(":", 2)
+    except ValueError:
+        return ""
+    raw = agent.store.get(f"jobad:{rid}")
+    if not raw:
+        tg.edit_message(chat_id, message_id, "This ad was already handled.")
+        return "Done before"
+    ad = json.loads(raw)["ad"]
+    agent.store.set(f"jobad:{rid}", "")
+    if act == "l":
+        tg.edit_message(chat_id, message_id, "✍️ Writing the letter and the package…")
+        route(agent, tg, "/letter " + ad)
+        return "Writing"
+    if act == "s":
+        tg.edit_message(chat_id, message_id, "💾 Saving the ad…")
+        _save_ad(agent, tg, ad)
+        return "Saved"
+    tg.edit_message(chat_id, message_id, "OK, nothing done with this ad.")
+    return "Nothing"
+
+
 @handler(10)
 def pointer(m):
     """'I want to apply for this' + the thing it points at, sent next: one request."""
@@ -512,6 +572,8 @@ def on_telegram_button(agent, tg, data, chat_id, message_id):
     if data.startswith("rc:"):                              # a receipt: save / cancel
         from linda.business import receipts
         return receipts.button(agent, tg, data, chat_id, message_id)
+    if data.startswith("ja:"):                              # a job ad: letter / save / nothing
+        return job_ad_button(agent, tg, data, chat_id, message_id)
     if data.startswith("fr:"):                              # a friend follow-up: done / tomorrow
         from linda.skills import friend
         return friend.button(agent, tg, data, chat_id, message_id)

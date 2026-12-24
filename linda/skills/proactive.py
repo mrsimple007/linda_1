@@ -334,7 +334,7 @@ def _tg(agent):
     return tg
 
 
-def send_reminders(agent, tg=None, quiet=True):
+def send_reminders(agent, tg=None, quiet=True, now=None):
     tg = tg or _tg(agent)
     card = reminders(agent)
     if tg is None:
@@ -344,7 +344,7 @@ def send_reminders(agent, tg=None, quiet=True):
     elif not quiet:
         tg.send_styled("Reminders", icon="📌", intro="Nothing due soon, nothing overdue, no PhD deadline close.")
     from linda.skills import outbox                        # what the night kept (lessons, self-check): right after
-    outbox.flush(agent, tg, loud_first=not card)
+    outbox.flush(agent, tg, now=now, loud_first=not card)
     return True
 
 

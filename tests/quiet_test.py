@@ -98,7 +98,7 @@ outbox.flush(ag, t, now=datetime.datetime(2026, 12, 25, 9, 1))
 # the morning reminders job brings them; the first one notifies when there were no reminders
 outbox.deliver(ag, t, "night card", [], now=night)
 t2 = TG()
-proactive.send_reminders(ag, tg=t2)
+proactive.send_reminders(ag, tg=t2, now=datetime.datetime(2026, 12, 25, 9, 0))
 assert t2.out and t2.out[-1]["html"] == "night card" and t2.out[-1]["silent"] is False
 # lessons and the self-check use it
 from linda.skills import lessons, selfcheck  # noqa: E402
