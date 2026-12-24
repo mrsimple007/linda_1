@@ -62,7 +62,8 @@ DEFAULTS = {
         {"id": "spending", "at": "21:00", "action": "spending", "grace_h": 3},
         {"id": "lessons", "at": "00:15", "action": "lessons", "grace_h": 12},
         {"id": "eval", "at": "18:00", "action": "eval", "days": ["sun"], "grace_h": 6},
-        {"id": "about", "at": "21:30", "action": "about", "days": ["sun"], "grace_h": 12}],
+        {"id": "about", "at": "21:30", "action": "about", "days": ["sun"], "grace_h": 12},
+        {"id": "selfcheck", "at": "00:45", "action": "selfcheck", "grace_h": 11}],
     "backup": {"dir": "", "keep_daily": 7, "keep_weekly": 4},   # dir "": iCloud Drive/Linda backups, else ~/LindaData/backups
     "birthdays": {"notify": True, "greeting_language": "uz"},
     "phd": {"spreadsheet_id": "", "tab": "Sheet1", "insert_above": "GRADUATE PROGRAMMS", "min_fit": 3},
@@ -96,7 +97,7 @@ JOB_ACTIONS = {"birthdays": "birthdays", "morning": "morning_briefing", "practic
                "chess_coach": "chess_coach", "backup": "backup", "nudge": "nudge",
                "find_norway": "find_norway", "find_germany": "find_germany", "payments": "payments",
                "whats_new": "whats_new", "practice_week": "practice_week",
-               "business_report": "business_report", "spending": "spending", "lessons": "lessons", "eval": "eval", "about": "about"}
+               "business_report": "business_report", "spending": "spending", "lessons": "lessons", "eval": "eval", "about": "about", "selfcheck": "selfcheck"}
 
 
 def _fix_schedule(jobs):
@@ -118,6 +119,8 @@ def _fix_schedule(jobs):
         out.append({"id": "backup", "at": "03:00", "action": "backup", "grace_h": 21})
     if not any(j["action"] == "payments" for j in out):     # the bots' payments into my_finance, nightly
         out.append({"id": "payments", "at": "23:30", "action": "payments", "grace_h": 20})
+    if not any(j["action"] == "selfcheck" for j in out):        # night: the saved things checked
+        out.append({"id": "selfcheck", "at": "00:45", "action": "selfcheck", "grace_h": 11})
     if not any(j["action"] == "about" for j in out):            # Sundays: the About me page, rebuilt
         out.append({"id": "about", "at": "21:30", "action": "about", "days": ["sun"], "grace_h": 12})
     if not any(j["action"] == "eval" for j in out):             # Sundays: the test set (before the weekly review)

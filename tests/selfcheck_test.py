@@ -75,4 +75,77 @@ assert SC.undo(ag, r2["undo_id"]) == "partly"                                # t
 assert (P / "simple-quizzer-bot.md").read_text().endswith("- my edit\n")
 assert SC.undo(ag, r2["undo_id"]) == "nothing"
 
+# ---- 3. the questions, the message, the buttons
+class TG:
+    def __init__(self):
+        self.out, self.edits = [], []
+
+    def send(self, text):
+        self.out.append((text, []))
+
+    def send_buttons(self, html, rows, chat_id=None, here=False):
+        self.out.append((html, rows))
+        return 77
+
+    def edit_message(self, chat_id, mid, html, buttons=None):
+        self.edits.append((html, buttons))
+
+    def topic_id(self, key):
+        return None
+
+
+SC.fix(ag, TODAY)
+v = add("Vojdenie - 40 mins")                                                # fits the driving log: asked
+inbox = P / ".inbox"
+inbox.mkdir()
+(inbox / "abc123").write_bytes(b"x")
+old = time.time() - 2 * 86400
+import os  # noqa: E402
+os.utime(inbox / "abc123", (old, old))
+ag.store.set("pf:abc123", json.dumps({"name": "notes.md", "text": "t", "a": {"tasks": []}, "at": old,
+                                       "projects": []}))
+PLAN_META = {"name": "your message", "text": "plan", "typed": True, "at": time.time() - 20 * 3600,
+             "a": {"tasks": [{"title": "Reel 3", "due": str(TODAY + datetime.timedelta(days=5))}], "title": "Plan"},
+             "saved": {"stem": "simple-quizzer-bot", "md": str(P / "simple-quizzer-bot.md"), "file": "",
+                       "created": False, "before": ""}, "projects": []}
+ag.store.set("pf:plan1", json.dumps(PLAN_META))
+ag.store.set("pf:plan2", json.dumps({**PLAN_META, "tasks_made": [5]}))         # made already: no question
+qs = SC.questions(ag, time.time())
+kinds = sorted(q["key"].split(":")[0] for q in qs)
+assert kinds == ["inbox", "link", "plan"], qs
+tg = TG()
+assert SC.run(ag, tg) is True
+html, rows = tg.out[-1]
+assert html.startswith("🧹 Daily check:") and "3 questions" in html and "Vojdenie" in html, html
+assert len(rows) == 3 and all(r[0][1].startswith("sc:y:") and r[1][1].startswith("sc:n:") for r in rows), rows
+by = {SC._q(ag, r[0][1][5:])["kind"]: r for r in rows}
+SC.button(ag, tg, by["link"][0][1], 1, 77)
+assert ag.store.q("SELECT project FROM tasks WHERE id=?", (v,))[0][0] != ""
+assert len(tg.edits[-1][1]) == 2 and "✓" in tg.edits[-1][0]                     # that row gone, the rest stay
+SC.button(ag, tg, by["plan"][0][1], 1, 77)
+assert "Reel 3" in [t for (t,) in ag.store.q("SELECT title FROM tasks WHERE status='open'")]
+assert json.loads(ag.store.get("pf:plan1"))["tasks_made"]
+SC.button(ag, tg, by["inbox"][1][1], 1, 77)                                   # ✖: dismissed, file kept
+assert (inbox / "abc123").exists() and tg.edits[-1][1] == []
+n = len(tg.out)
+assert SC.run(ag, tg) is False and len(tg.out) == n                           # asked once; clean: no message
+# the fixes' Undo button
+ag.store.x("INSERT INTO tasks(title, due, priority, project, status, created) VALUES ('Dup task', NULL, 2, '', 'open', 1)")
+ag.store.x("INSERT INTO tasks(title, due, priority, project, status, created) VALUES ('Dup task', NULL, 2, '', 'open', 2)")
+assert SC.run(ag, tg) is True
+html, rows = tg.out[-1]
+assert "fixed 1" in html and rows[-1][0][1].startswith("sc:u:")
+SC.button(ag, tg, rows[-1][0][1], 1, 77)
+assert ag.store.q("SELECT count(*) FROM tasks WHERE title='Dup task'")[0][0] == 2
+# /check, the nightly job, the wiring
+tg2 = TG()
+SC.command(ag, tg2, "")
+assert tg2.out and ("look right" in tg2.out[-1][0] or tg2.out[-1][0].startswith("🧹"))
+ag.tg = tg2
+assert SC.job(ag) is True
+from linda import config as C, scheduler as S  # noqa: E402
+assert S.JOB_ACTIONS["selfcheck"] == "selfcheck"
+assert {"id": "selfcheck", "at": "00:45", "action": "selfcheck", "grace_h": 11} in C._fix_schedule([])
+from linda.channels.telegram import common as CM, routing  # noqa: E402
+assert "check" in CM._DESC and routing.on_telegram_button(ag, tg, "sc:n:zz", 1, 2) is not None
 print("all selfcheck tests passed")
