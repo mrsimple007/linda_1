@@ -80,4 +80,56 @@ for bad in ("", "x" * 400):
     t = F.wording(ag, c, llm=lambda s, u, b=bad: b)
     assert t and len(t) <= F.MAX_LEN and "FRESCI" in t, t
 
+# ---- 4. sending: one a day, the follow-up's buttons, /friend, the job
+class TG:
+    def __init__(self):
+        self.out, self.edits = [], []
+
+    def send(self, text):
+        self.out.append((text, []))
+
+    def send_buttons(self, html, rows, chat_id=None, here=False):
+        self.out.append((html, rows))
+        return 1
+
+    def edit_message(self, chat_id, mid, html, buttons=None):
+        self.edits.append((html, buttons))
+
+
+F_LLM = lambda s, u: "Hey, how did the FRESCI application go? <3"                    # noqa: E731
+ag.store.set("friend:seen", "{}")
+tg = TG()
+assert F.send(ag, tg, today=TODAY, now=now, llm=F_LLM) is True
+html, rows = tg.out[-1]
+assert "FRESCI" in html and "&lt;3" in html                                          # escaped for Telegram
+assert rows == [[("✅ Done", f"fr:d:{fu}"), ("📅 Tomorrow", f"fr:t:{fu}")]]
+assert F.send(ag, tg, today=TODAY, now=now, llm=F_LLM) is False and len(tg.out) == 1   # one a day
+F.button(ag, tg, f"fr:t:{fu}", 1, 2)
+assert ag.store.q("SELECT due FROM tasks WHERE id=?", (fu,))[0][0][:10] == str(datetime.date.today() + datetime.timedelta(days=1))
+assert "tomorrow" in tg.edits[-1][0].lower()
+F.button(ag, tg, f"fr:d:{fu}", 1, 2)
+assert ag.store.q("SELECT status FROM tasks WHERE id=?", (fu,))[0][0] == "done" and "done" in tg.edits[-1][0].lower()
+# /friend
+F.command(ag, tg, "")
+assert "already" in tg.out[-1][0].lower()
+F.command(ag, tg, "off")
+assert F.is_off(ag) and F.send(ag, tg, today=TODAY + datetime.timedelta(days=1), now=now, llm=F_LLM) is False
+F.command(ag, tg, "on")
+assert not F.is_off(ag)
+# a day with nothing meaningful: no message
+empty = Agent({**cfg, "data_dir": str(tmp / "e" / "data"), "db_path": str(tmp / "e.db")}, Store(str(tmp / "e.db")),
+              FakeSpeaker(), None, None, tg=None)
+(tmp / "e" / "data").mkdir(parents=True)
+assert F.send(empty, TG(), today=TODAY, now=now, llm=F_LLM) is False
+t3 = TG()
+F.command(empty, t3, "")
+assert "nothing" in t3.out[-1][0].lower()
+# the job, the wiring
+ag.tg = TG()
+assert F.job(ag) is True
+from linda import config as C, scheduler as S  # noqa: E402
+assert S.JOB_ACTIONS["friend"] == "friend"
+assert {"id": "friend", "at": "20:00", "action": "friend", "grace_h": 2} in C._fix_schedule([])
+from linda.channels.telegram import common as CM, routing  # noqa: E402
+assert "friend" in CM._DESC and routing.on_telegram_button(ag, tg, "fr:d:999999", 1, 2) is not None
 print("all friend tests passed")

@@ -508,6 +508,9 @@ def on_telegram_button(agent, tg, data, chat_id, message_id):
     if data.startswith("rc:"):                              # a receipt: save / cancel
         from linda.business import receipts
         return receipts.button(agent, tg, data, chat_id, message_id)
+    if data.startswith("fr:"):                              # a friend follow-up: done / tomorrow
+        from linda.skills import friend
+        return friend.button(agent, tg, data, chat_id, message_id)
     if data.startswith("sc:"):                              # the self-check: yes / skip / undo fixes
         from linda.skills import selfcheck
         return selfcheck.button(agent, tg, data, chat_id, message_id)

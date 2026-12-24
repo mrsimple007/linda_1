@@ -118,3 +118,84 @@ def wording(agent, c, llm=None) -> str:
     if not (10 <= len(text) <= MAX_LEN):
         text = _template(c)
     return scrub(text)[:MAX_LEN]
+
+
+# ---------------------------------------------------------------- sending, buttons, /friend, the job
+def is_off(agent) -> bool:
+    return (agent.store.get("friend:off") or "") == "1"
+
+
+def set_off(agent, off) -> None:
+    agent.store.set("friend:off", "1" if off else "")
+
+
+def _esc(s):
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def send(agent, tg, today=None, now=None, llm=None) -> bool:
+    """Today's one message, privately. False when off, already sent today, or nothing meaningful."""
+    today = today or datetime.date.today()
+    if is_off(agent) or agent.store.get("friend:sent") == str(today):
+        return False
+    c = pick(agent, today, now)
+    if not c:
+        return False
+    rows = [[("✅ Done", f"fr:d:{c['task']}"), ("📅 Tomorrow", f"fr:t:{c['task']}")]] if c["kind"] == "followup" else []
+    tg.send_buttons(_esc(wording(agent, c, llm)), rows)
+    seen = _kv(agent, "friend:seen", {})
+    seen = {k: v for k, v in seen.items() if v >= str(today - datetime.timedelta(days=SEEN_DAYS))}
+    seen[c["key"]] = str(today)
+    agent.store.set("friend:seen", json.dumps(seen))
+    agent.store.set("friend:sent", str(today))
+    print(f"[friend] {c['kind']}: {c['key']}")
+    return True
+
+
+def button(agent, tg, data, chat_id, message_id) -> str:
+    """fr:d:<task id> marks it done; fr:t:<task id> moves it to tomorrow."""
+    parts = data.split(":")
+    if len(parts) != 3 or not parts[2].isdigit():
+        return ""
+    act, tid = parts[1], int(parts[2])
+    row = agent.store.q("SELECT title, status FROM tasks WHERE id=?", (tid,))
+    if not row or row[0][1] != "open":
+        tg.edit_message(chat_id, message_id, "That task is already closed or gone.")
+        return "Already closed"
+    title = row[0][0]
+    from linda.tools.tasks import finish_task, sync_tasks_md
+    if act == "d":
+        from linda.channels.telegram.news import muted
+        with muted(agent, title):
+            finish_task(agent, tid=tid)
+        tg.edit_message(chat_id, message_id, f"✅ Nice, marked done: {_esc(title)}")
+        return "Done"
+    if act == "t":
+        tomorrow = datetime.date.today() + datetime.timedelta(days=1)
+        agent.store.x("UPDATE tasks SET due=? WHERE id=? AND status='open'", (str(tomorrow), tid))
+        sync_tasks_md(agent)
+        tg.edit_message(chat_id, message_id, f"📅 Moved to tomorrow: {_esc(title)}")
+        return "Moved"
+    return ""
+
+
+def command(agent, tg, rest="") -> None:
+    """/friend: today's message now; /friend off | on."""
+    arg = (rest or "").strip().lower()
+    if arg in ("off", "on"):
+        set_off(agent, arg == "off")
+        tg.send("Friend messages are off: no evening follow-ups until /friend on." if arg == "off"
+                else "Friend messages are on: at most one a day, around 20:00.")
+        return
+    if agent.store.get("friend:sent") == str(datetime.date.today()):
+        tg.send("I already checked in with you today 🙂")
+        return
+    if not send(agent, tg):
+        tg.send("Nothing to follow up on today: no task due yesterday, no streak or quiet project to mention.")
+
+
+def job(agent) -> bool:
+    tg = getattr(agent, "tg", None)
+    if tg is not None:
+        send(agent, tg)
+    return True

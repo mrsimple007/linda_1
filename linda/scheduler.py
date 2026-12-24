@@ -9,7 +9,7 @@ JOB_ACTIONS = {"morning": "morning_briefing", "practice": "practice_reminder",
                "chess_coach": "chess_coach", "backup": "backup", "nudge": "nudge",
                "find_norway": "find_norway", "find_germany": "find_germany", "payments": "payments",
                "whats_new": "whats_new", "practice_week": "practice_week",
-               "business_report": "business_report", "spending": "spending", "lessons": "lessons", "eval": "eval", "about": "about", "selfcheck": "selfcheck"}
+               "business_report": "business_report", "spending": "spending", "lessons": "lessons", "eval": "eval", "about": "about", "selfcheck": "selfcheck", "friend": "friend"}
 RETRY = ("telegram_morning", "backup")   # + PROACTIVE: failures are retried on the next pass (30 s)
 PROACTIVE = {"reminders": "send_reminders", "client_followups": "send_followups", "weekly_review": "send_weekly_review",
              "nudge": "send_nudge", "practice_week": "send_practice_week"}
@@ -52,6 +52,9 @@ def _run_job(agent, name):
             print("[scheduler] telegram_morning: Telegram is not configured")
             return True
         return briefing.send_morning(agent, tg) is not False
+    if name == "friend":                                   # evening: one friend message, at most
+        from linda.skills import friend
+        return friend.job(agent)
     if name == "selfcheck":                                # night: is what was saved right?
         from linda.skills import selfcheck
         return selfcheck.job(agent)
