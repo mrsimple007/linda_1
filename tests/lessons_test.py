@@ -260,7 +260,7 @@ L.set_off(ag, True)
 assert L.job(ag, llm=review_llm) is True and len(calls) == n
 L.set_off(ag, False)
 assert L.job_day(datetime.datetime(2026, 12, 25, 2, 30)) == datetime.date(2026, 12, 24)
-assert L.job_day(datetime.datetime(2026, 12, 24, 23, 30)) == datetime.date(2026, 12, 24)
+assert L.job_day(datetime.datetime(2026, 12, 24, 23, 30)) == datetime.date(2026, 12, 23)   # always yesterday
 from linda import scheduler  # noqa: E402
 assert scheduler.JOB_ACTIONS["lessons"] == "lessons"
 from linda import config as C  # noqa: E402
@@ -300,6 +300,7 @@ class KV:                                                                       
 assert list(S.due_jobs([job], KV(), datetime.datetime(2026, 12, 25, 9, 0)))       # Mac asleep till 09:00: still runs
 assert L.job_day(datetime.datetime(2026, 12, 25, 9, 0)) == datetime.date(2026, 12, 24)
 assert L.job_day(datetime.datetime(2026, 12, 25, 0, 15)) == datetime.date(2026, 12, 24)
+assert L.job_day(datetime.datetime(2026, 12, 25, 12, 1)) == datetime.date(2026, 12, 24)   # end of the grace window
 # I3: one common word is not enough to pull a lesson in
 L.write(ag, "ideas-done-list", WHEN, "Tick every idea in the pasted list; never add them again.", "", "correction")
 for unrelated in ("done", "I have an idea for the bot", "make a shopping list"):

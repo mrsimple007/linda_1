@@ -479,9 +479,9 @@ def command(agent, tg, rest="") -> None:
 
 
 def job_day(now) -> datetime.date:
-    """The day to review: the job runs after midnight (00:15, or later that morning when the Mac slept), on
-    yesterday; a run before noon is always about yesterday."""
-    return now.date() - datetime.timedelta(days=1) if now.hour < 12 else now.date()
+    """The day to review: always yesterday. The job runs at 00:15, or later that morning when the Mac slept (its
+    grace window ends at 12:15), so the day it is about is never the day it runs on."""
+    return now.date() - datetime.timedelta(days=1)
 
 
 def job(agent, llm=None) -> bool:
