@@ -67,6 +67,13 @@ def sections(agent, start, end):
         saved.append(f"🗑 Removed: <b>{len(removed)}</b>" + "".join(f"\n• {esc(x[:80])}" for x in removed[:3]))
     if saved:
         out.append(("Saved this week", saved))
+    try:                                                  # is Linda getting smarter? (linda/skills/lessons.py)
+        from linda.skills import lessons
+        line = lessons.week_line(agent, start, end)
+        if line:
+            out.append(("🧠 Learning", [esc(line)]))
+    except Exception as e:
+        print("[weekly report] lessons:", repr(e)[:100])
     w = practice_stats.week(store, start, end)
     if w["total"]:
         s = practice_stats.streak(store, end)

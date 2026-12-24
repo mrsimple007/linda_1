@@ -483,4 +483,35 @@ L.job(ag, now=datetime.datetime(2026, 12, 29, 0, 15))                           
 assert jobs_seen == [("review", SUN), ("tidy", SUN), ("review", datetime.date(2026, 12, 28))], jobs_seen
 L.review, L.tidy = real_review, real_tidy
 
+# ---- 11. the learning line in the Sunday report, and old notes pruned
+for k, in ag.store.q("SELECT k FROM kv WHERE k LIKE 'lessons:%'"):
+    ag.store.set(k, "")
+for p in L.folder(ag).glob("*.md"):
+    p.unlink()
+W_END = TODAY
+W_START = W_END - datetime.timedelta(days=6)
+assert L.week_line(ag, W_START, W_END) == ""                                        # nothing at all: no line
+from linda.skills import weekly_report  # noqa: E402
+assert "🧠 Learning" not in [t for t, _ in weekly_report.sections(ag, W_START, W_END)]
+for i, n in ((0, 2), (3, 2)):                                                      # 4 corrections this week
+    ag.store.set(f"lessons:signals:{W_END - datetime.timedelta(days=i)}", json.dumps([{"kind": "wrong", "at": 1}] * n))
+ag.store.set(f"lessons:signals:{W_START - datetime.timedelta(days=2)}", json.dumps([{"kind": "undo", "at": 1}] * 9))
+L.write(ag, "good-one", "ertangi vazifalar", "Each line is a task.", "", "success")
+L.write(ag, "also-good", "qildim list", "Tick them.", "", "correction")
+L.write(ag, "gone-one", "x y", "r.", "", "correction")
+ag.store.set("lessons:results", json.dumps({"good-one": [3, 0], "also-good": [4, 0]}))
+L.retire(ag, "gone-one")
+line = L.week_line(ag, W_START, W_END)
+assert line == "Corrections this week: 4 (↓ from 9) · lessons: 2, ⭐ 2 trusted · learned from successes: 1 · retired: 1", line
+secs = dict(weekly_report.sections(ag, W_START, W_END))
+assert secs["🧠 Learning"] == [line]
+# prune: notes older than 30 days go, newer stay
+old, new = TODAY - datetime.timedelta(days=31), TODAY - datetime.timedelta(days=29)
+for k in ("signals", "used", "results_done"):
+    ag.store.set(f"lessons:{k}:{old}", "[1]")
+    ag.store.set(f"lessons:{k}:{new}", "[1]")
+assert L.prune(ag, TODAY) == 3
+assert all(not ag.store.get(f"lessons:{k}:{old}") and ag.store.get(f"lessons:{k}:{new}")
+           for k in ("signals", "used", "results_done"))
+
 print("all lessons tests passed")

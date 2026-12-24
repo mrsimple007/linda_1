@@ -314,6 +314,9 @@ def retire(agent, name) -> bool:
             return False
         (folder(agent) / "archive").mkdir(exist_ok=True)
         os.replace(src, folder(agent) / "archive" / f"{name}.md")
+        gone = _kv_json(agent, "lessons:retired", [])
+        gone.append({"name": name, "day": str(datetime.date.today())})
+        agent.store.set("lessons:retired", json.dumps(gone[-200:]))
         return True
 
 
@@ -715,6 +718,45 @@ def undo_tidy(agent, day) -> bool:
         return True
 
 
+# ---------------------------------------------------------------- is she getting smarter?
+KEEP_DAYS = 30
+
+
+def week_line(agent, start, end) -> str:
+    """'Corrections this week: 4 (↓ from 9) · lessons: 6, ⭐ 2 trusted · learned from successes: 1 · retired: 1'
+    for the Sunday report; '' when there is nothing to say."""
+    def corrections(a, b):
+        return sum(len(signals(agent, a + datetime.timedelta(days=i))) for i in range((b - a).days + 1))
+    now_n = corrections(start, end)
+    prev_n = corrections(start - datetime.timedelta(days=7), start - datetime.timedelta(days=1))
+    found = load_all(agent)
+    trust = sum(1 for x in found if trusted(agent, x["name"]))
+    success = sum(1 for x in found if x["from_"] == "success" and str(start) <= x["created"] <= str(end))
+    gone = sum(1 for g in _kv_json(agent, "lessons:retired", []) if str(start) <= g.get("day", "") <= str(end))
+    if not (now_n or prev_n or found or gone):
+        return ""
+    trend = "" if now_n == prev_n else (f" (↓ from {prev_n})" if now_n < prev_n else f" (↑ from {prev_n})")
+    parts = [f"Corrections this week: {now_n}{trend}",
+             f"lessons: {len(found)}" + (f", ⭐ {trust} trusted" if trust else "")]
+    if success:
+        parts.append(f"learned from successes: {success}")
+    if gone:
+        parts.append(f"retired: {gone}")
+    return " · ".join(parts)
+
+
+def prune(agent, today, days=KEEP_DAYS) -> int:
+    """Day notes (corrections, uses) older than `days` are deleted. -> how many."""
+    cut, n = str(today - datetime.timedelta(days=days)), 0
+    with _LOCK:
+        for (k,) in agent.store.q("SELECT k FROM kv WHERE k LIKE 'lessons:signals:%' OR k LIKE 'lessons:used:%' "
+                                  "OR k LIKE 'lessons:results_done:%'"):
+            if k.rsplit(":", 1)[-1] < cut:
+                agent.store.x("DELETE FROM kv WHERE k = ?", (k,))
+                n += 1
+    return n
+
+
 def job_day(now) -> datetime.date:
     """The day to review: always yesterday. The job runs at 00:15, or later that morning when the Mac slept (its
     grace window ends at 12:15), so the day it is about is never the day it runs on."""
@@ -730,6 +772,10 @@ def job(agent, llm=None, now=None) -> bool:
     day = job_day(now)
     archive_unused(agent, now.date())
     result = review(agent, day, llm)
+    try:
+        prune(agent, now.date())
+    except Exception as e:
+        print("[lessons] prune:", repr(e)[:100])
     tg = getattr(agent, "tg", None)
     if tg is not None:
         report(agent, tg, result)
