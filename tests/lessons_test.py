@@ -266,4 +266,21 @@ from linda import config as C  # noqa: E402
 assert {"id": "lessons", "at": "23:30", "action": "lessons", "grace_h": 6} in C._fix_schedule([])   # an old config too
 assert routing.on_telegram_button(ag, tg, "ls:u:nothing-here", 1, 2) == "Already gone"
 
+# ---- 6. /lessons lists them (with undo), /lessons off | on
+from linda.channels.telegram import commands  # noqa: E402
+from linda.channels.telegram import common  # noqa: E402
+tg = FakeTG()
+commands._command(ag, tg, "lessons", "")
+html, rows = tg.out[-1]
+assert "driving-tasks" in html and "used" in html and ("↩️ Undo driving-tasks", "ls:u:driving-tasks") in [r[0] for r in rows]
+commands._command(ag, tg, "lessons", "off")
+assert L.is_off(ag) and "off" in tg.out[-1][0].lower()
+commands._command(ag, tg, "lessons", "on")
+assert not L.is_off(ag) and "on" in tg.out[-1][0].lower()
+for p in L.folder(ag).glob("*.md"):
+    p.unlink()
+commands._command(ag, tg, "lessons", "")
+assert tg.out[-1][0].startswith("No lessons yet")
+assert "lessons" in common._DESC
+
 print("all lessons tests passed")

@@ -383,6 +383,27 @@ def edit_reply(agent, tg, text, replied) -> bool:
     return True
 
 
+def command(agent, tg, rest="") -> None:
+    """/lessons: what Linda learned (with undo); /lessons off | on."""
+    arg = (rest or "").strip().lower()
+    if arg in ("off", "on"):
+        set_off(agent, arg == "off")
+        tg.send("Lessons are off: I won't learn or use them until /lessons on." if arg == "off"
+                else "Lessons are on: I learn from your corrections every night at 23:30.")
+        return
+    found = load_all(agent)
+    if not found:
+        tg.send("No lessons yet. I learn from your corrections and what goes well, every night at 23:30.")
+        return
+    esc = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")  # noqa: E731
+    parts = [f"🧠 <b>What I learned</b> ({len(found)})" + (" · off" if is_off(agent) else "")]
+    for x in found:
+        parts.append(f"\n<b>{esc(x['name'])}</b> ({esc(x['from_'] or '?')}, used {x['uses']}×"
+                     + (f", last {esc(x['last_used'])}" if x["last_used"] else "") + f")\n{esc(x['rule'])}")
+    rows = [[(f"↩️ Undo {x['name']}", f"ls:u:{x['name']}")] for x in found[:20]]
+    tg.send_buttons("\n".join(parts), rows, here=True)
+
+
 def job_day(now) -> datetime.date:
     """The day to review: today, or yesterday when the job runs after midnight (its grace window)."""
     return now.date() - datetime.timedelta(days=1) if now.hour < 6 else now.date()
