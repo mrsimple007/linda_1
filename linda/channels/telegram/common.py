@@ -19,7 +19,7 @@ GROUPS = [
     ("💡 Ideas, goals, projects", [("ideas", "your ideas and each product's open ideas"), ("idea …", "save an idea"),
                                   ("goals", "your goals"), ("goal …", "save a goal"),
                                   ("projects", "projects: tasks, ideas, last progress"), ("review", "weekly review"),
-                                  ("lessons", "what I learned from you (off / on)")]),
+                                  ("lessons", "what I learned from you (off / on / review 2026-12-23)")]),
     ("🎓 Applications", [("deadlines", "nearest open deadlines (all sheets)"),
                          ("norway find", "new PhDs + ML/AI jobs in Norway → Norway sheet"),
                          ("germany find", "the same for Germany → Germany sheet"),

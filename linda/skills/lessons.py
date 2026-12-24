@@ -458,8 +458,10 @@ def edit_reply(agent, tg, text, replied) -> bool:
 
 
 def command(agent, tg, rest="") -> None:
-    """/lessons: what Linda learned (with undo); /lessons off | on."""
+    """/lessons: what Linda learned (with undo); /lessons off | on; /lessons review YYYY-MM-DD: one past day now."""
     arg = (rest or "").strip().lower()
+    if arg.startswith("review"):
+        return _review_day(agent, tg, arg[6:].strip())
     if arg in ("off", "on"):
         set_off(agent, arg == "off")
         tg.send("Lessons are off: I won't learn or use them until /lessons on." if arg == "off"
@@ -476,6 +478,28 @@ def command(agent, tg, rest="") -> None:
                      + (f", last {esc(x['last_used'])}" if x["last_used"] else "") + f")\n{esc(x['rule'])}")
     rows = [[(f"↩️ Undo {x['name']}", f"ls:u:{x['name']}")] for x in found[:20]]
     tg.send_buttons("\n".join(parts), rows, here=True)
+
+
+REVIEW_BACK_DAYS = 14
+
+
+def _review_day(agent, tg, when):
+    """/lessons review 2026-12-23: that day reviewed now (yesterday or up to REVIEW_BACK_DAYS back), its report sent."""
+    try:
+        day = datetime.date.fromisoformat(when)
+    except ValueError:
+        tg.send("Usage: /lessons review 2026-12-23")
+        return
+    today = datetime.date.today()
+    if not (today - datetime.timedelta(days=REVIEW_BACK_DAYS) <= day < today):
+        tg.send(f"I can only review a past day from the last {REVIEW_BACK_DAYS} days (not today).")
+        return
+    if is_off(agent):
+        tg.send("Lessons are off: /lessons on first.")
+        return
+    result = review(agent, day)
+    if not report(agent, tg, result):
+        tg.send(f"Nothing to learn from {day}.")
 
 
 def job_day(now) -> datetime.date:

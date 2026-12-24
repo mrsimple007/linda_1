@@ -369,4 +369,16 @@ L.write(ag, "amp-rule", "tickets amp", "tickets & vojdenie <driving>", "", "corr
 L.button(ag, tg, "ls:e:amp-rule", 1, 2)
 assert "tickets &amp; vojdenie &lt;driving&gt;" in tg.edits[-1][0]
 
+# ---- 8. /lessons review <date>: one past day on demand (inside the bot, which already has the keys)
+tg = FakeTG()
+for bad in (str(TODAY), str(TODAY + datetime.timedelta(days=1)), str(TODAY - datetime.timedelta(days=15)), "soon"):
+    L.command(ag, tg, f"review {bad}")
+    assert tg.out[-1][0].startswith("Usage") or "can only review" in tg.out[-1][0], (bad, tg.out[-1][0])
+day = TODAY - datetime.timedelta(days=1)
+L.review = (lambda real: (lambda agent, d, llm=None: (seen_days.append(d), real(agent, d, review_llm))[1]))(L.review)
+seen_days = []
+L.command(ag, tg, f"review {day}")
+assert seen_days == [day]
+assert tg.out[-1][0].startswith("Nothing to learn from") or tg.out[-1][0].startswith("💾"), tg.out[-1][0]
+
 print("all lessons tests passed")
