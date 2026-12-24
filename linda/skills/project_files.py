@@ -132,9 +132,10 @@ def analyze(agent, name, caption, text, llm=None) -> dict:
                                     accept=lambda t: json_obj(t) is not None, json=True)
     today = datetime.date.today()
     from linda.skills.digest import _about, _lessons
+    about_text = _about(agent).strip()                     # read once
     obj = llm_json(llm, ANALYZE.format(projects=", ".join(projects(agent)) or "(none yet)", today=today)
                    + ("\n\n" + _lessons(agent, f"{caption}\n{text[:2000]}").strip() if text or caption else "")
-                   + ("\n\n" + _about(agent).strip() if _about(agent) else ""),
+                   + (("\n\n" + about_text) if about_text else ""),
                    f"HE WROTE: {caption or '(nothing)'}\nFILE NAME: {name}\nFILE TEXT:\n{text[:12000] or '(none)'}") or {}
     tasks = []
     for t in obj.get("tasks") or []:
