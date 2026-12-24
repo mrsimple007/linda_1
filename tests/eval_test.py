@@ -125,4 +125,77 @@ assert [f["id"] for f in res["failures"]] == ["t9"] and [s["id"] for s in res["s
 assert E.score_line(res) == "1/2 right · worst: en/task_add 0/1 · 1 stale case", E.score_line(res)
 assert ag._digest == {"marker": 1}
 
+# ---- 5. /eval in Telegram
+class TG:
+    def __init__(self):
+        self.out, self.edits = [], []
+
+    def send(self, text):
+        self.out.append((text, []))
+
+    def send_buttons(self, html, rows, chat_id=None, here=False):
+        self.out.append((html, rows))
+        return 1
+
+    def edit_message(self, chat_id, mid, html, buttons=None):
+        self.edits.append((html, buttons))
+
+
+E._spawn = lambda fn: fn()                                                                   # no thread in the test
+empty = Agent({**cfg, "data_dir": str(tmp / "empty" / "data")}, ag.store, FakeSpeaker(), None, None, tg=None)
+(tmp / "empty" / "data").mkdir(parents=True)
+tg = TG()
+E.command(empty, tg, "")
+assert "No checked cases yet" in tg.out[-1][0] and "/eval draft" in tg.out[-1][0]
+E.command(ag, tg, "")
+html, rows = tg.out[-1]
+n_ok = len(E.load_cases(ag))
+assert f"runs {n_ok} cases" in html and "AI calls" in html and rows == [[("▶️ Run", "ev:g")]]
+E.button(ag, tg, "ev:g", 1, 2)
+assert tg.out[-1][0].startswith("🧪 Test set: ") and "right" in tg.out[-1][0]
+last = json.loads(ag.store.get("eval:last"))
+assert last["date"] == str(datetime.date.today()) and "right" in last["line"]
+E.command(ag, tg, "draft")
+assert "cases.yaml" in tg.out[-1][0]
+E.cases_path(ag).write_text("- id: x\n  text: [bad\n")
+E.command(ag, tg, "")
+assert "line" in tg.out[-1][0]                                                             # says where the file is broken
+E.save_cases(ag, cases)
+
+# ---- 6. /eval models: one score per free model, and the best order applied
+class Prov:
+    def __init__(self, name, model):
+        self.name, self.model, self.base_url, self.enabled = name, model, "https://x/", True
+
+    def ready(self):
+        return True
+
+
+ag.providers = [Prov("gemini-1", "flash"), Prov("gemini-2", "flash"), Prov("groq", "oss"), Prov("openrouter-1", "big:free")]
+groups = E.model_groups(ag)
+assert groups == [["gemini-1", "gemini-2"], ["groq"], ["openrouter-1"]], groups
+scores = {"gemini-1": 1, "groq": 0, "openrouter-1": 1}
+E.run = (lambda real: (lambda agent, cases=None, force=None:
+                       {"total": 2, "passed": scores[force[0]] + (1 if force[0] != "groq" else 0), "by_group": {},
+                        "failures": [], "stale": [], "calls": 2}))(E.run)
+E.command(ag, tg, "models")
+html, rows = tg.out[-1]
+assert "3 models" in html and "OpenRouter" in html and rows == [[("▶️ Compare", "ev:m")]]
+E.button(ag, tg, "ev:m", 1, 2)
+html, rows = tg.out[-1]
+assert html.splitlines()[1].startswith("1. gemini-1") and "groq 0/2" in html, html
+assert rows == [[("✅ Use this order", "ev:r")]]
+E.button(ag, tg, "ev:r", 1, 2)
+assert json.loads(ag.store.get("llm:route:reader")) == ["gemini-1", "gemini-2", "openrouter-1", "groq"]
+# ---- 7. wired in: the Sunday job, the weekly report, the commands
+from linda import config as C, scheduler as S  # noqa: E402
+assert S.JOB_ACTIONS["eval"] == "eval"
+assert {"id": "eval", "at": "18:00", "action": "eval", "days": ["sun"], "grace_h": 6} in C._fix_schedule([])
+ag.store.set("eval:last", json.dumps({"date": str(datetime.date.today()), "line": "5/6 right"}))
+from linda.skills import weekly_report  # noqa: E402
+secs = dict(weekly_report.sections(ag, datetime.date.today() - datetime.timedelta(days=6), datetime.date.today()))
+assert "🧪 Test set: 5/6 right" in secs["🧠 Learning"]
+from linda.channels.telegram import common as CM, routing  # noqa: E402
+assert "eval" in CM._DESC and routing.on_telegram_button(ag, tg, "ev:r", 1, 2) is not None
+
 print("all eval tests passed")

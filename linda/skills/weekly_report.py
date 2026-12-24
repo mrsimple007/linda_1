@@ -69,9 +69,10 @@ def sections(agent, start, end):
         out.append(("Saved this week", saved))
     try:                                                  # is Linda getting smarter? (linda/skills/lessons.py)
         from linda.skills import lessons
-        line = lessons.week_line(agent, start, end)
-        if line:
-            out.append(("🧠 Learning", [esc(line)]))
+        from linda.skills import evals
+        learn = [esc(x) for x in (lessons.week_line(agent, start, end), evals.week_line(agent)) if x]
+        if learn:
+            out.append(("🧠 Learning", learn))
     except Exception as e:
         print("[weekly report] lessons:", repr(e)[:100])
     w = practice_stats.week(store, start, end)

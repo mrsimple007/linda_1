@@ -272,3 +272,149 @@ def score_line(res) -> str:
     if res["stale"]:
         line += f" · {len(res['stale'])} stale case" + ("s" if len(res["stale"]) > 1 else "")
     return line
+
+
+# ---------------------------------------------------------------- Telegram: /eval, /eval draft, /eval models
+CALLS_PER_CASE = 2                                         # the reader, sometimes the agent loop: a rough estimate
+
+
+def _spawn(fn):
+    import threading
+    threading.Thread(target=fn, daemon=True).start()
+
+
+def _in_background(tg, fn):
+    """Runs fn in a thread that sends where this message came from."""
+    from linda.channels.telegram.telegram import restore, snapshot
+    where = snapshot()
+
+    def go():
+        with restore(where):
+            try:
+                fn()
+            except Exception as e:
+                print("[eval] failed:", repr(e)[:200])
+                tg.send(f"The test run failed: {repr(e)[:150]}")
+    _spawn(go)
+
+
+def _card(res) -> str:
+    esc = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")  # noqa: E731
+    lines = [f"🧪 Test set: {esc(score_line(res))} ({res['calls']} AI calls)"]
+    for f in res["failures"][:5]:
+        lines.append(f"• {esc(f['id'])} ({esc(f['group'])}): {esc(f['why'])}")
+    for s in res["stale"][:3]:
+        lines.append(f"• {esc(s['id'])}: stale, {esc(s['why'])}")
+    return "\n".join(lines)
+
+
+def _remember(agent, res):
+    import json
+    agent.store.set("eval:last", json.dumps({"date": str(datetime.date.today()), "line": score_line(res)}))
+
+
+def command(agent, tg, rest="") -> None:
+    arg = (rest or "").strip().lower()
+    if arg == "draft":
+        n = draft(agent)
+        tg.send(f"Drafted {n} new case(s) in {cases_path(agent)}. Open it, fix 'expect' where Linda was wrong, set "
+                "confirmed: true on each one you checked, then /eval.")
+        return
+    try:
+        cases = load_cases(agent)
+    except ValueError as e:
+        tg.send(f"I can't read the test set: {e}. Fix that line in {cases_path(agent)}.")
+        return
+    if not cases:
+        tg.send("No checked cases yet. /eval draft writes drafts from your recent messages; check them in "
+                f"{cases_path(agent)} (confirmed: true), then /eval.")
+        return
+    if arg == "models":
+        groups = model_groups(agent)
+        warn = (" OpenRouter's free models allow about 50 requests a day: this uses some of them."
+                if any(g[0].startswith("openrouter") for g in groups) else "")
+        tg.send_buttons(f"This compares {len(groups)} models on {len(cases)} cases: about "
+                        f"{len(groups) * len(cases) * CALLS_PER_CASE} AI calls.{warn}", [[("▶️ Compare", "ev:m")]],
+                        here=True)
+        return
+    tg.send_buttons(f"This runs {len(cases)} cases in a sandbox (nothing real is saved): about "
+                    f"{len(cases) * CALLS_PER_CASE} AI calls.", [[("▶️ Run", "ev:g")]], here=True)
+
+
+def model_groups(agent) -> list:
+    """The free providers grouped by model (keys of one model together), in the configured order."""
+    from linda.llm_gateway import _model
+    groups = {}
+    for p in getattr(agent, "providers", None) or []:
+        if getattr(p, "enabled", True):
+            groups.setdefault(_model(p), []).append(p.name)
+    return list(groups.values())
+
+
+def compare(agent, cases=None) -> list:
+    """[(names, passed, total)] best first (ties keep the configured order)."""
+    rows = []
+    for names in model_groups(agent):
+        res = run(agent, cases, force=names)
+        rows.append((names, res["passed"], res["total"]))
+    return sorted(rows, key=lambda r: -(r[1] / r[2] if r[2] else 0))
+
+
+def button(agent, tg, data, chat_id, message_id) -> str:
+    import json
+    act = data.split(":", 1)[1] if ":" in data else ""
+    if act == "g":
+        tg.edit_message(chat_id, message_id, "🧪 Running the test set… I'll send the score here.")
+
+        def go():
+            res = run(agent)
+            _remember(agent, res)
+            tg.send(_card(res))
+        _in_background(tg, go)
+        return "Running"
+    if act == "m":
+        tg.edit_message(chat_id, message_id, "🧪 Comparing the models… I'll send the table here.")
+
+        def go():
+            rows = compare(agent)
+            agent.store.set("eval:order", json.dumps([n for names, _, _ in rows for n in names]))
+            lines = ["🧪 Models on your test set (best first):"]
+            for i, (names, p, t) in enumerate(rows, 1):
+                more = f" (+{len(names) - 1} key{'s' if len(names) > 2 else ''})" if len(names) > 1 else ""
+                lines.append(f"{i}. {names[0]}{more} {p}/{t}")
+            tg.send_buttons("\n".join(lines), [[("✅ Use this order", "ev:r")]], here=True)
+        _in_background(tg, go)
+        return "Comparing"
+    if act == "r":
+        from linda import llm_gateway
+        order = json.loads(agent.store.get("eval:order") or "[]")
+        if not order:
+            tg.edit_message(chat_id, message_id, "Run /eval models first.")
+            return "Nothing to apply"
+        llm_gateway.set_route(agent, "reader", order)
+        tg.edit_message(chat_id, message_id, "✅ The reader now tries: " + ", ".join(order))
+        return "Applied"
+    return ""
+
+
+def job(agent) -> bool:
+    """Sundays: the test set runs quietly; the weekly report shows its score."""
+    try:
+        cases = load_cases(agent)
+    except ValueError as e:
+        print("[eval] job:", e)
+        return True
+    if cases:
+        _remember(agent, run(agent, cases))
+    return True
+
+
+def week_line(agent) -> str:
+    """'🧪 Test set: 52/60 right' when it ran in the last 8 days, else ''."""
+    import json
+    try:
+        last = json.loads(agent.store.get("eval:last") or "{}")
+        fresh = (datetime.date.today() - datetime.date.fromisoformat(last.get("date", ""))).days <= 8
+    except (ValueError, TypeError):
+        return ""
+    return f"🧪 Test set: {last['line']}" if fresh and last.get("line") else ""
