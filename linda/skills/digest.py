@@ -424,13 +424,24 @@ def _idea_key(t):
     return re.sub(r"\W+", "", t.lower())
 
 
+def _done_work(agent, stem, texts):
+    """Done ideas count as done tasks (closed, or written done): the weekly report counts them."""
+    if texts:
+        from linda.tools.tasks import done_ideas
+        done_ideas(agent, stem, texts)
+
+
+def _done_tail(texts):
+    return ", counted as done tasks" if texts else ""
+
+
 def project_ideas(agent, project, ideas):
     """Appends the ideas to the project's file under '## Ideas' ([x] = done), dated. An idea already there is not
     added again: marked done, it is ticked (a copied /ideas list + 'done'). -> result line."""
     f = project_file(agent, project)
     f.parent.mkdir(parents=True, exist_ok=True)
     text = f.read_text(encoding="utf-8") if f.exists() else f"# {project}\n"
-    rows, have, ticked, known = text.split("\n"), {}, 0, 0
+    rows, have, ticked, known, finished = text.split("\n"), {}, 0, 0, []
     for n, row in enumerate(rows):
         m = IDEA_LINE.match(row)
         if m:
@@ -444,14 +455,18 @@ def project_ideas(agent, project, ideas):
             continue
         known += 1
         if i["done"]:
+            hit = False
             for n in at:                                   # every copy of it (older duplicates too)
                 if n >= 0 and rows[n].startswith("- [ ]"):
-                    rows[n], ticked = "- [x]" + rows[n][5:], ticked + 1
+                    rows[n], ticked, hit = "- [x]" + rows[n][5:], ticked + 1, True
+            if hit:
+                finished.append(i["text"])
     text = "\n".join(rows)
     if not new:
         if ticked:
             f.write_text(text, encoding="utf-8")
-            return f"{known} marked done in {f.stem}"
+            _done_work(agent, f.stem, finished)
+            return f"{known} marked done in {f.stem}" + _done_tail(finished)
         return f"already in {f.stem}: nothing new"
     ideas = new
     lines = [f"- [{'x' if i['done'] else ' '}] {i['text']} ({datetime.date.today():%d.%m.%Y})" for i in ideas]
@@ -464,7 +479,9 @@ def project_ideas(agent, project, ideas):
     text = text[:head] + block + (text[end:] if nxt != -1 else "")
     f.write_text(text, encoding="utf-8")
     done = sum(i["done"] for i in ideas)
-    return f"{len(ideas)} ideas in {f.stem}" + (f" ({done} done)" if done else "") + \
+    finished += [i["text"] for i in ideas if i["done"]]
+    _done_work(agent, f.stem, finished)
+    return f"{len(ideas)} ideas in {f.stem}" + (f" ({done} done)" if done else "") + _done_tail(finished) + \
         (f", {known} already there" + (" (marked done)" if ticked else "") if known else "")
 
 

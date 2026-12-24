@@ -203,11 +203,40 @@ assert all(i["done"] for it in got["items"] for i in it["args"]["ideas"])
 assert not digest.DONE_TAIL.search("Make it done\nAdd dark mode") and digest.DONE_TAIL.search("a\nb\n\nDone ✅")
 r = digest.project_ideas(ag, "simple-quizzer-bot", [{"text": F, "done": True}])
 body = pf.read_text()
-assert r == "1 marked done in simple-quizzer-bot", r
+assert r == "1 marked done in simple-quizzer-bot, counted as done tasks", r
+done_rows = ag.store.q("SELECT title, status, done_ts FROM tasks WHERE title=?", (F,))
+assert len(done_rows) == 1 and done_rows[0][1] == "done"                          # the week's report counts it
+from linda.skills import weekly_report  # noqa: E402
+assert F in weekly_report.tasks(ag.store, TODAY - datetime.timedelta(days=6), TODAY)["done"]
+assert digest.project_ideas(ag, "simple-quizzer-bot", [{"text": F, "done": True}]).startswith("already in")
+assert len(ag.store.q("SELECT 1 FROM tasks WHERE title=?", (F,))) == 1           # ticked again: no second task
 assert body.count(f"- [x] {F}") == 2 and "- [ ] Dark mode" in body and "## Log\nx" in body   # both copies ticked
 r = digest.project_ideas(ag, "simple-quizzer-bot", [{"text": "dark MODE", "done": False}])
 assert r == "already in simple-quizzer-bot: nothing new" and pf.read_text() == body             # nothing new: unchanged
 r = digest.project_ideas(ag, "simple-quizzer-bot", [{"text": "Dark mode", "done": False}, {"text": "Export", "done": False}])
 assert r == "1 ideas in simple-quizzer-bot, 1 already there", r
 assert pf.read_text().count("Dark mode") == 1 and "- [ ] Export" in pf.read_text()
+# ---- an idea marked done closes its open task (not a second, done copy)
+ag.store.add_task("Add payme payments", None, project="simple-quizzer-bot")
+digest.project_ideas(ag, "simple-quizzer-bot", [{"text": "Add Payme payments", "done": False}])
+digest.project_ideas(ag, "simple-quizzer-bot", [{"text": "Add Payme payments", "done": True}])
+rows = ag.store.q("SELECT status FROM tasks WHERE lower(title) LIKE 'add payme payments'")
+assert rows == [("done",)], rows
+r = digest.project_ideas(ag, "simple-quizzer-bot", [{"text": "Share button", "done": True}])   # new and done at once
+assert r.endswith("counted as done tasks") and ag.store.q("SELECT status FROM tasks WHERE title='Share button'") == [("done",)]
+
+# ---- a short task under the driving licence keeps its project (one shared word is enough for a short title)
+from linda.tools import tasks as TT  # noqa: E402
+dl = digest.project_file(ag, "drivers-licence-preparation")
+dl.write_text("# Drivers Licence Preparation: progress log\n\n- 2026-12-22 · Studied driver licence tickets 9, 10.\n"
+              "- 2026-12-22 · 40 minutes of driving practice (vojdenie).\n")
+assert TT._belongs(ag, "drivers-licence-preparation", "Tickets - 15, 16, 17, 18")
+assert TT._belongs(ag, "drivers-licence-preparation", "Vojdenie - 40 mins")
+assert not TT._belongs(ag, "drivers-licence-preparation", "PhD - apply 2 positions")
+assert not TT._belongs(ag, "drivers-licence-preparation", "Buy a new laptop bag")
+# ---- the same idea done in two products: a done task in each
+G2 = "Hook payments to the finance sheet"
+digest.project_ideas(ag, "simple-slides-bot", [{"text": G2, "done": True}])
+digest.project_ideas(ag, "simple-quizzer-bot", [{"text": G2, "done": True}])
+assert len(ag.store.q("SELECT 1 FROM tasks WHERE title=? AND status='done'", (G2,))) == 2
 print("all digest tests passed")

@@ -277,8 +277,9 @@ _GENERIC = _STOP | {"prepare", "improve", "improving", "add", "study", "working"
                     "start", "finish", "read", "learn", "practice"}
 
 def _belongs(agent, project, title):
-    """A project the model guessed must really fit the task: its name is in the title,
-    or at least 2 content words are shared with the project log."""
+    """A project the model guessed must really fit the task: its name is in the title, or the project log shares
+    half of the title's content words (at least 1: 'Vojdenie - 40 mins', 'Tickets - 15, 16' under the driving
+    licence), at most 2 needed."""
     p, name = _existing_project(agent, project)
     if p is None:
         return False
@@ -288,7 +289,36 @@ def _belongs(agent, project, title):
         return True
     words = {w for w in tl.split() if len(w) > 3 and w not in _GENERIC}
     log = set(_norm(p.read_text(encoding="utf-8", errors="ignore")).split())
-    return len(words & log) >= 2
+    return bool(words) and len(words & log) >= min(2, max(1, (len(words) + 1) // 2))
+
+
+def done_ideas(agent, project, texts):
+    """Ideas just marked done in a project = work done: the matching open task is closed, else a done task is
+    written (so the week's report counts it). A done task with the same title in this project already there:
+    nothing (the same idea in two products is two tasks). -> count."""
+    n, (_, name) = 0, _existing_project(agent, project)
+    mine = lambda p: _norm(p or "") in ("", _norm(name or project), _norm(project))  # noqa: E731
+    for text in texts:
+        title = text.strip().rstrip(".!")[:200]
+        key = _norm(title)
+        if not key:
+            continue
+        rows = [(i, t, st) for i, t, st, p in agent.store.q("SELECT id, title, status, project FROM tasks") if mine(p)]
+        same = lambda t: (_norm(t) == key or difflib.SequenceMatcher(None, _norm(t), key).ratio() > 0.85)  # noqa: E731
+        if any(st == "done" and same(t) for _, t, st in rows):
+            continue
+        hit = next((i for i, t, st in rows if st == "open" and same(t)), None)
+        if hit is not None:
+            finish_task(agent, tid=hit, project=project)
+        else:
+            agent.store.x("INSERT INTO tasks(title, due, priority, project, status, created, done_ts) "
+                          "VALUES (?, ?, 2, ?, 'done', ?, ?)",
+                          (title, str(datetime.date.today()), name or project, time.time(), time.time()))
+            _log_done(agent, project, title)
+        n += 1
+    if n:
+        sync_tasks_md(agent)
+    return n
 
 
 def finish_task(agent, tid=None, words="", project="", note=""):

@@ -37,6 +37,11 @@ class Store:
     def q(self, sql, args=()):
         return self.db.execute(sql, args).fetchall()
 
+    def x(self, sql, args=()):
+        cur = self.db.execute(sql, args)
+        self.db.commit()
+        return cur.lastrowid
+
     def get(self, k):
         return self.kv.get(k)
 
@@ -59,7 +64,7 @@ assert P(a, "SimpleQuizzer").name == "simple-quizzer-bot.md" and P(a, "LingoMatc
 # ---- an idea list goes under ## Ideas, done ones as [x], dated; the rest of the file is untouched
 r = digest.project_ideas(a, "Simple Slides", [{"text": "Make 16:9 the ppts", "done": True},
                                              {"text": "Add hamyon api for the payment integration", "done": False}])
-assert r == "2 ideas in simple-slides-bot (1 done)", r
+assert r == "2 ideas in simple-slides-bot (1 done), counted as done tasks", r
 t = (tmp / "projects" / "simple-slides-bot.md").read_text()
 d = f"{datetime.date.today():%d.%m.%Y}"
 assert "## Progress\n- 2026-12-20 · mini app" in t
@@ -67,6 +72,8 @@ assert f"## Ideas\n- [x] Make 16:9 the ppts ({d})\n- [ ] Add hamyon api for the 
 digest.project_ideas(a, "simple-slides-bot", [{"text": "Lesson plan to presentation", "done": False}])
 t = (tmp / "projects" / "simple-slides-bot.md").read_text()
 assert t.count("## Ideas") == 1 and t.index("Add hamyon") < t.index("Lesson plan to presentation")
+assert a.store.q("SELECT title, status FROM tasks") == [("Make 16:9 the ppts", "done")]   # a done idea = a done task
+a.store.db.execute("DELETE FROM tasks")                                         # the checks below count from id 1
 
 # ---- topics for saved things
 I = T.item_topic
