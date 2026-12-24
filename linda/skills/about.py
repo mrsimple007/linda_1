@@ -158,3 +158,58 @@ def block(agent) -> str:
         print("[about] block:", repr(e)[:100])
         return ""
     return HEAD + "\n" + page if page else ""
+
+
+# ---------------------------------------------------------------- Telegram and the Sunday job
+def _esc(s):
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def report(agent, tg, result) -> bool:
+    """🪪 About you, updated: <what is new> + ↩️ Undo. Nothing changed: nothing sent."""
+    if not result.get("changed"):
+        return False
+    tg.send_buttons(f"🪪 About you, updated: {_esc(result['summary'] or 'small changes')}\n\n/about shows the whole "
+                    "page. End a line with (mine) in about_me.md and I keep it as you wrote it.",
+                    [[("↩️ Undo", "ab:u")]], here=True)
+    return True
+
+
+def command(agent, tg, rest="") -> None:
+    """/about: the page; /about update: rebuild now; /about off | on."""
+    arg = (rest or "").strip().lower()
+    if arg in ("off", "on"):
+        set_off(agent, arg == "off")
+        tg.send("About me is off: I won't build it or use it until /about on." if arg == "off"
+                else "About me is on: I use it in every answer and update it on Sundays.")
+        return
+    if arg == "update":
+        result = build(agent)
+        if not report(agent, tg, result):
+            tg.send("Nothing new to add to your page right now.")
+        return
+    if not path(agent).exists():
+        tg.send("There's no About me page yet. /about update writes it now from your profile, goals, projects and "
+                "recent messages (it is also rebuilt every Sunday).")
+        return
+    tg.send(f"🪪 About you ({path(agent)}):\n\n" + _esc(path(agent).read_text(encoding="utf-8")))
+
+
+def button(agent, tg, data, chat_id, message_id) -> str:
+    if data == "ab:u":
+        ok = undo(agent)
+        tg.edit_message(chat_id, message_id, "↩️ Your page is back to the previous version." if ok
+                        else "There is no previous version to go back to.")
+        return "Undone" if ok else "Nothing to undo"
+    return ""
+
+
+def job(agent) -> bool:
+    """Sundays: rebuild the page and report what is new (silent when nothing changed or it is off)."""
+    if is_off(agent):
+        return True
+    result = build(agent)
+    tg = getattr(agent, "tg", None)
+    if tg is not None:
+        report(agent, tg, result)
+    return True

@@ -118,4 +118,48 @@ A.path(ag).unlink()
 br._agent_loop("hi, no page")
 assert "What you know about the owner" not in seen[-1]                            # no page yet: nothing, no crash
 A.undo(ag) or A.path(ag).write_text("## Who I am\nAn engineer.\n- Call me Muslimbek, never 'sir' (mine)\n")
+# ---- 3. /about in Telegram and the Sunday job
+class TG:
+    def __init__(self):
+        self.out, self.edits = [], []
+
+    def send(self, text):
+        self.out.append((text, []))
+
+    def send_buttons(self, html, rows, chat_id=None, here=False):
+        self.out.append((html, rows))
+        return 1
+
+    def edit_message(self, chat_id, mid, html, buttons=None):
+        self.edits.append((html, buttons))
+
+
+tg = TG()
+A.command(ag, tg, "")
+assert "Call me Muslimbek" in tg.out[-1][0] and "(mine)" in tg.out[-1][0]
+NEW = "## Who I am\nEngineer and piano learner.\n## This month\n- driving test"
+A.build = (lambda real: (lambda agent, llm=None, today=None: real(agent, lambda s, u: NEW, today)))(A.build)
+A.command(ag, tg, "update")
+html, rows = tg.out[-1]
+assert html.startswith("🪪 About you, updated") and rows == [[("↩️ Undo", "ab:u")]], (html, rows)
+A.button(ag, tg, "ab:u", 1, 2)
+assert "back" in tg.edits[-1][0] and "Engineer and piano learner" not in A.path(ag).read_text()
+A.command(ag, tg, "update")
+A.command(ag, tg, "update")                                                     # nothing new: says so, no Undo
+assert tg.out[-1][0].startswith("Nothing new") and tg.out[-1][1] == []
+A.command(ag, tg, "off")
+assert A.is_off(ag) and "off" in tg.out[-1][0].lower()
+n = len(tg.out)
+ag.tg = tg
+assert A.job(ag) is True and len(tg.out) == n                                    # off: the job does nothing
+A.command(ag, tg, "on")
+A.path(ag).unlink()
+empty = TG()
+A.command(ag, empty, "")
+assert "/about update" in empty.out[-1][0]
+from linda import config as C, scheduler as S  # noqa: E402
+assert S.JOB_ACTIONS["about"] == "about"
+assert {"id": "about", "at": "21:30", "action": "about", "days": ["sun"], "grace_h": 12} in C._fix_schedule([])
+from linda.channels.telegram import common as CM, routing  # noqa: E402
+assert "about" in CM._DESC and routing.on_telegram_button(ag, tg, "ab:u", 1, 2) is not None
 print("all about tests passed")

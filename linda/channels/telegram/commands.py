@@ -377,6 +377,9 @@ def _command_in_topic(agent, tg, cmd, rest):
         return songs.send_card(agent, tg)
     if cmd == "news":
         return _news(agent, tg)
+    if cmd == "about":
+        from linda.skills import about
+        return about.command(agent, tg, rest)
     if cmd == "eval":
         from linda.skills import evals
         return evals.command(agent, tg, rest)
