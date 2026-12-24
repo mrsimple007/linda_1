@@ -280,6 +280,8 @@ class Telegram:
                    group={"group": os.getenv("TELEGRAM_GROUP_ID") or t.get("group_id"), "topics": t.get("topics") or {}})
 
     def _url(self, method):
+        if method.startswith("send") and method != "sendChatAction":
+            self.last_sent = time.time()                   # lessons: a "no" after this answers Linda's newest message
         return f"{self.api}/bot{self.token}/{method}"
 
     # ---- where a message goes (private chat, or a topic of the group) ----

@@ -205,7 +205,7 @@ def lesson_signal(m):
     """'no, that's wrong' after Linda's answer is noted for tonight's lessons; the message itself goes on as usual."""
     from linda.skills import lessons
     if not m.command:
-        lessons.on_message(m.agent, m.t)
+        lessons.on_message(m.agent, m.t, m.tg)
     return False
 
 

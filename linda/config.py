@@ -60,7 +60,7 @@ DEFAULTS = {
         {"id": "practice_week", "at": "19:30", "action": "practice_week", "days": ["sun"], "grace_h": 4},
         {"id": "business_report", "at": "09:00", "action": "business_report", "grace_h": 12},
         {"id": "spending", "at": "21:00", "action": "spending", "grace_h": 3},
-        {"id": "lessons", "at": "23:30", "action": "lessons", "grace_h": 6}],
+        {"id": "lessons", "at": "00:15", "action": "lessons", "grace_h": 12}],
     "backup": {"dir": "", "keep_daily": 7, "keep_weekly": 4},   # dir "": iCloud Drive/Linda backups, else ~/LindaData/backups
     "birthdays": {"notify": True, "greeting_language": "uz"},
     "phd": {"spreadsheet_id": "", "tab": "Sheet1", "insert_above": "GRADUATE PROGRAMMS", "min_fit": 3},
@@ -117,7 +117,7 @@ def _fix_schedule(jobs):
     if not any(j["action"] == "payments" for j in out):     # the bots' payments into my_finance, nightly
         out.append({"id": "payments", "at": "23:30", "action": "payments", "grace_h": 20})
     if not any(j["action"] == "lessons" for j in out):          # night: learn from the day (linda/skills/lessons.py)
-        out.append({"id": "lessons", "at": "23:30", "action": "lessons", "grace_h": 6})
+        out.append({"id": "lessons", "at": "00:15", "action": "lessons", "grace_h": 12})
     if not any(j["action"] == "spending" for j in out):         # evening spending alerts
         out.append({"id": "spending", "at": "21:00", "action": "spending", "grace_h": 3})
     if not any(j["action"] == "business_report" for j in out):  # the 1st: the bots as a business
