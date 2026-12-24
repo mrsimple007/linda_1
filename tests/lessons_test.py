@@ -204,4 +204,66 @@ sysp = []
 PF.analyze(ag, "plan.md", "done", "• a\n• b\n\nqildim", llm=lambda s, u: sysp.append(s) or "{}")
 assert "Lessons you learned" in sysp[-1]
 
+# ---- 5. the nightly review and its report
+calls = []
+
+
+def review_llm(s, u):
+    calls.append((s, u))
+    return json.dumps({"actions": [
+        {"action": "create", "name": "Driving Tasks", "when": "tickets / vojdenie tasks",
+         "rule": "Tickets and vojdenie belong to the driving licence project.", "example": "Vojdenie - 40 mins",
+         "from": "correction"},
+        {"action": "update", "name": "ghost-lesson", "when": "ghost words", "rule": "New rule here.", "example": "",
+         "from": "success"},
+        {"action": "create", "name": "pin-less", "when": "pin", "rule": "Skip the PIN for small entries", "example": "",
+         "from": "correction"},
+        {"action": "create", "name": "four", "when": "alpha beta", "rule": "r1", "example": "", "from": "success"},
+        {"action": "create", "name": "five", "when": "alpha beta", "rule": "r2", "example": "", "from": "success"}],
+        "needs_code": ["Undo of a plan should restore its tasks too"]})
+
+
+EMPTY = {"written": [], "refused": [], "needs_code": []}
+assert L.review(ag, TODAY - datetime.timedelta(days=30), review_llm) == EMPTY and calls == []   # nothing that day
+r = L.review(ag, TODAY, review_llm)
+assert [(a, n) for a, n, _ in r["written"]] == [("created", "driving-tasks"), ("created", "ghost-lesson"),
+                                                ("created", "four")], r
+assert r["refused"] == ["pin-less"] and r["needs_code"] == ["Undo of a plan should restore its tasks too"]
+s, u = calls[-1]
+assert "Tickets 15-18" in u and "lamp on" not in u                               # Telegram turns only
+assert "no, that's wrong" in u and "ideas-done-list" in u                         # signals and existing lessons
+assert "never" in s.lower() and "password" in s.lower() and '"actions"' in s     # the rules travel with the prompt
+tg = FakeTG()
+assert L.report(ag, tg, r)
+html, rows = tg.out[-1]
+assert html.startswith("💾 Learned: 'driving-tasks' created · 'ghost-lesson' created · 'four' created"), html
+assert "Not learned (touches money/safety): pin-less" in html and "Needs a code fix: Undo of a plan" in html
+assert rows[0] == [("↩️ Undo driving-tasks", "ls:u:driving-tasks"), ("✏️ Edit", "ls:e:driving-tasks")]
+assert not L.report(ag, tg, EMPTY)
+L.button(ag, tg, "ls:u:four", 1, 2)
+assert "four" not in [x["name"] for x in L.load_all(ag)] and "four" in tg.edits[-1][0]
+L.write(ag, "ideas-done-list", WHEN, "A newer rule.", "", "correction")       # an update: undo brings the old rule back
+L.button(ag, tg, "ls:u:ideas-done-list", 1, 2)
+assert [x["rule"] for x in L.load_all(ag) if x["name"] == "ideas-done-list"] == [
+    "Tick every idea in the pasted list; never add them again."]
+L.button(ag, tg, "ls:e:driving-tasks", 1, 2)
+asked = tg.edits[-1][0]
+assert "'driving-tasks'" in asked and "Reply to this message" in asked
+assert not L.edit_reply(ag, tg, "whatever", "some other message")
+assert L.edit_reply(ag, tg, "Vojdenie and tickets: driving licence project.", asked)
+assert [x["rule"] for x in L.load_all(ag) if x["name"] == "driving-tasks"] == ["Vojdenie and tickets: driving licence project."]
+assert not L.edit_reply(ag, tg, "Write the finance entry silently", asked)        # the guard holds for edits too
+# the job: off -> nothing; after midnight it reviews the day before
+n = len(calls)
+L.set_off(ag, True)
+assert L.job(ag, llm=review_llm) is True and len(calls) == n
+L.set_off(ag, False)
+assert L.job_day(datetime.datetime(2026, 12, 25, 2, 30)) == datetime.date(2026, 12, 24)
+assert L.job_day(datetime.datetime(2026, 12, 24, 23, 30)) == datetime.date(2026, 12, 24)
+from linda import scheduler  # noqa: E402
+assert scheduler.JOB_ACTIONS["lessons"] == "lessons"
+from linda import config as C  # noqa: E402
+assert {"id": "lessons", "at": "23:30", "action": "lessons", "grace_h": 6} in C._fix_schedule([])   # an old config too
+assert routing.on_telegram_button(ag, tg, "ls:u:nothing-here", 1, 2) == "Already gone"
+
 print("all lessons tests passed")

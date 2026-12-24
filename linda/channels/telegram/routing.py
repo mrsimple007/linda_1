@@ -232,6 +232,13 @@ def project_file_reply(m):
     return project_files.reply(m.agent, m.tg, m.t, m.reply)
 
 
+@handler(13)
+def lesson_edit_reply(m):
+    """The new rule, as a reply to 'Reply to this message with the new rule for ...'."""
+    from linda.skills import lessons
+    return lessons.edit_reply(m.agent, m.tg, m.t, m.reply)
+
+
 @handler(20)
 def finance_answer(m):
     """'yes' / 'add' / 'new' answers Linda's finance question."""
@@ -474,6 +481,9 @@ def on_telegram_button(agent, tg, data, chat_id, message_id):
     if data.startswith("rc:"):                              # a receipt: save / cancel
         from linda.business import receipts
         return receipts.button(agent, tg, data, chat_id, message_id)
+    if data.startswith("ls:"):                              # a lesson: undo / edit
+        from linda.skills import lessons
+        return lessons.button(agent, tg, data, chat_id, message_id)
     if data.startswith("pf:"):                              # a project file: which project / tasks / undo
         from linda.skills import project_files
         return project_files.button(agent, tg, data, chat_id, message_id)
