@@ -11,7 +11,10 @@ straight to a model that can take it instead of failing and resting.
 A timeout or a 5xx is the MODEL being slow or overloaded, not the key: every other key with the same model is
 skipped for this call and rests SIBLING_REST_S (five Gemini keys on one model used to cost 5 x 30 s). A 429 is per
 key: the next key is still tried."""
+import contextlib
 import hashlib
+import json as _json
+import threading
 import time
 
 ROUTES = {"reader": ["gemini-[0-9]*", "groq", "groq-20b", "mistral", "gemini-lite-*", "groq-qwen"],
@@ -21,6 +24,23 @@ SMALL = {"groq": 6000}                                     # name prefix -> max 
 CACHE_S, CACHE_MAX = 900, 200
 SIBLING_REST_S = 60
 _cache, STATS = {}, {}
+_local = threading.local()                                 # .forced: the provider names this thread must use
+
+
+@contextlib.contextmanager
+def force(names):
+    """Only these providers, in this order, for calls made on THIS thread (the eval compares models this way)."""
+    old = getattr(_local, "forced", None)
+    _local.forced = list(names or [])
+    try:
+        yield
+    finally:
+        _local.forced = old
+
+
+def set_route(agent, task, names):
+    """The order of providers for one task, chosen by /eval models (kv llm:route:<task>); [] = back to config."""
+    agent.store.set(f"llm:route:{task}", _json.dumps(list(names or [])))
 
 
 def _tokens(*texts):
@@ -29,8 +49,17 @@ def _tokens(*texts):
 
 def _order(agent, task):
     provs = [p for p in (getattr(agent, "providers", None) or []) if getattr(p, "enabled", True)]
+    forced = getattr(_local, "forced", None)
+    if forced:
+        return [p for n in forced for p in provs if p.name == n]
     routes = {**ROUTES, **(((getattr(agent, "cfg", None) or {}).get("llm") or {}).get("routes") or {})}
     want = routes.get(task) or []
+    try:                                                   # /eval models chose an order for this task
+        chosen = _json.loads((getattr(agent, "store", None) and agent.store.get(f"llm:route:{task}")) or "[]")
+    except (ValueError, TypeError, AttributeError):
+        chosen = []
+    if chosen:
+        want = list(chosen) + [n for n in want if n not in chosen]
     if not want:
         return provs
     import fnmatch                                         # "gemini-[0-9]*" = every main Gemini key
@@ -40,13 +69,16 @@ def _order(agent, task):
     return named + [p for p in provs if p not in named]
 
 
-def ask(agent, system, user, temp=0.2, task="general", timeout=30, accept=None):
+def ask(agent, system, user, temp=0.2, task="general", timeout=30, accept=None, json=False):
     """One AI call -> text ('' when every model failed). accept(text) -> bool: an answer it refuses (broken JSON)
     is not cached and the next model is asked."""
-    key = hashlib.sha1(f"{task}|{temp}|{system}|{user}".encode()).hexdigest() if temp == 0 else None
+    key = hashlib.sha1(f"{task}|{temp}|{system}|{user}|{getattr(_local, 'forced', None)}".encode()).hexdigest() \
+        if temp == 0 else None
     hit = _cache.get(key) if key else None
     if hit and time.time() - hit[0] < CACHE_S:
         return hit[1]
+    if json and (((getattr(agent, "cfg", None) or {}).get("llm") or {}).get("json_mode") is False):
+        json = False                                       # config.yaml llm.json_mode: false (if /eval shows it hurts)
     msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     size, slow = _tokens(system, user), set()
     for p in _order(agent, task):
@@ -57,7 +89,7 @@ def ask(agent, system, user, temp=0.2, task="general", timeout=30, accept=None):
         try:
             if not p.ready():
                 continue
-            r = p.chat(msgs, None, temp=temp, timeout=timeout)
+            r = _chat(p, msgs, temp, timeout, json)
             txt = (getattr(r, "content", "") or "").strip()
             if txt and accept is not None and not accept(txt):
                 _count(p.name, False)                      # it answered, but nothing usable: no rest, next model
@@ -81,6 +113,19 @@ def ask(agent, system, user, temp=0.2, task="general", timeout=30, accept=None):
                 slow.add(_model(p))
                 _rest_siblings(agent, p)
     return ""
+
+
+def _chat(p, msgs, temp, timeout, json):
+    """JSON mode where the provider has it; a provider that rejects the format answers again without it (that is
+    not the provider failing)."""
+    if not json:
+        return p.chat(msgs, None, temp=temp, timeout=timeout)
+    try:
+        return p.chat(msgs, None, temp=temp, timeout=timeout, response_format={"type": "json_object"})
+    except Exception as e:
+        if getattr(e, "status_code", 0) == 400 or "response_format" in str(e) or "json" in str(e).lower():
+            return p.chat(msgs, None, temp=temp, timeout=timeout)
+        raise
 
 
 def _model(p):

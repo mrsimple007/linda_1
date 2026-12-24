@@ -451,7 +451,7 @@ def review(agent, day, llm=None) -> dict:
         from linda.business.finance import json_obj
         from linda.channels.telegram.common import llm_text
         llm = lambda s, u: llm_text(agent, s, u, temp=0, task="reader",                         # noqa: E731
-                                    accept=lambda t: json_obj(t) is not None)
+                                    accept=lambda t: json_obj(t) is not None, json=True)
     import json
     from linda.business.finance import llm_json
     lines = [f"[{t['ts'][11:16]}] HE: {t['user_text'][:400]}\n  tools: {', '.join(t['tools']) or '-'}\n"
@@ -646,7 +646,7 @@ def tidy(agent, week_end, llm=None) -> dict:
         from linda.business.finance import json_obj
         from linda.channels.telegram.common import llm_text
         llm = lambda s, u: llm_text(agent, s, u, temp=0, task="reader",                         # noqa: E731
-                                    accept=lambda t: json_obj(t) is not None)
+                                    accept=lambda t: json_obj(t) is not None, json=True)
     from linda.business.finance import llm_json
     seen = {}
     for i in range(7):

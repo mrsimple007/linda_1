@@ -129,7 +129,7 @@ def analyze(agent, name, caption, text, llm=None) -> dict:
     if llm is None:
         from linda.channels.telegram.common import llm_text
         llm = lambda s, u: llm_text(agent, s, u, temp=0, task="reader",                        # noqa: E731
-                                    accept=lambda t: json_obj(t) is not None)
+                                    accept=lambda t: json_obj(t) is not None, json=True)
     today = datetime.date.today()
     from linda.skills.digest import _lessons
     obj = llm_json(llm, ANALYZE.format(projects=", ".join(projects(agent)) or "(none yet)", today=today)

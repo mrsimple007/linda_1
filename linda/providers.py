@@ -116,12 +116,14 @@ class Provider:
         self.cool_until = time.time() + wait
         print(f"[{self.name}] resting {wait / 60:.0f} min" if wait >= 120 else f"[{self.name}] resting {wait:.0f}s")
 
-    def chat(self, msgs, tool_defs, effort="low", temp=0.3, timeout=None, max_tokens=2500):
+    def chat(self, msgs, tool_defs, effort="low", temp=0.3, timeout=None, max_tokens=2500, response_format=None):
         if "generativelanguage" not in str(getattr(self, "base_url", "")):   # Gemini's tool-call signatures:
             msgs = [_plain_calls(m) for m in msgs]                            # other providers do not know them
         kw = dict(model=self.model, messages=msgs, max_tokens=max_tokens, temperature=temp)
         if tool_defs:
             kw.update(tools=tool_defs, tool_choice="auto")
+        if response_format:
+            kw["response_format"] = response_format
         if "gpt-oss" in self.model:
             kw["extra_body"] = {"reasoning_effort": effort}     # check Groq's reasoning page; remove if it errors
         client = self.client.with_options(timeout=timeout) if timeout else self.client

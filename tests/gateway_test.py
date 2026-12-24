@@ -110,4 +110,63 @@ err503.status_code = 503
 assert G._model_wide(err503) and G._model_wide(Timeout("Request timed out.")) and not G._model_wide(RuntimeError("429"))
 q1, q2 = Keyed("gemini-1", "flash", RuntimeError("429 rate limit")), Keyed("gemini-2", "flash")
 assert G.ask(A(q1, q2), "s", "quota") == "from gemini-2"                         # per key: the next key answers
+# forced providers (one thread only), the route override, JSON mode
+import threading  # noqa: E402
+
+
+class JP(P):
+    def __init__(self, name, reject_json=False):
+        super().__init__(name)
+        self.reject_json, self.formats = reject_json, []
+
+    def chat(self, msgs, tools, temp=0.2, timeout=None, response_format=None):
+        self.calls += 1
+        self.formats.append(response_format)
+        if response_format and self.reject_json:
+            e = RuntimeError("Error code: 400 - response_format is not supported")
+            e.status_code = 400
+            raise e
+        return R(f"from {self.name}")
+
+
+G._cache.clear()
+g1, q1 = JP("gemini-1"), JP("groq")
+a = A(g1, q1)
+other = []
+with G.force(["groq"]):
+    assert G.ask(a, "s", "forced", task="reader") == "from groq"
+    t = threading.Thread(target=lambda: other.append(G.ask(a, "s", "elsewhere", task="reader")))
+    t.start()
+    t.join()
+assert other == ["from gemini-1"]                                                 # another thread: the normal order
+assert G.ask(a, "s", "after", task="reader") == "from gemini-1"                   # and after the block too
+
+
+class KV:
+    def __init__(self):
+        self.d = {}
+
+    def get(self, k):
+        return self.d.get(k)
+
+    def set(self, k, v):
+        self.d[k] = v
+
+
+a.store = KV()
+G.set_route(a, "reader", ["groq", "gemini-1"])
+assert [p.name for p in G._order(a, "reader")][:2] == ["groq", "gemini-1"]
+assert [p.name for p in G._order(a, "general")][0] == "gemini-1"                  # only that task
+G.set_route(a, "reader", [])
+assert [p.name for p in G._order(a, "reader")][0] == "gemini-1"
+G._cache.clear()
+assert G.ask(A(g1), "s", "j", task="reader", json=True) == "from gemini-1" and g1.formats[-1] == {"type": "json_object"}
+assert G.ask(A(g1), "s", "j2") == "from gemini-1" and g1.formats[-1] is None
+nj = JP("mistral", reject_json=True)
+assert G.ask(A(nj), "s", "j3", json=True) == "from mistral" and nj.formats == [{"type": "json_object"}, None]
+assert not nj.rested                                                              # a format it lacks is not a failure
+off = A(JP("gemini-1"))
+off.cfg["llm"]["json_mode"] = False
+G.ask(off, "s", "j4", json=True)
+assert off.providers[0].formats == [None]                                          # switched off in config
 print("all gateway tests passed")

@@ -46,7 +46,7 @@ def handle(agent, tg, text, where="", here=None, hints=""):
     from linda.skills import digest
     plan = None
     if not direct(text, here):
-        plan = digest.plan(agent, text, lambda s, u: llm_text(agent, s, u, temp=0, task="reader", accept=_json_ok),
+        plan = digest.plan(agent, text, lambda s, u: llm_text(agent, s, u, temp=0, task="reader", accept=_json_ok, json=True),
                            "\n".join(x for x in (where, hints) if x))
     if plan is None and not direct(text, here) and not hints.startswith("RETRY"):
         # every model was busy: do not half-do it through the agent loop; keep it and try again in a few minutes
@@ -125,7 +125,7 @@ def retry(agent, tg, now=None):
         with restore(snap):
             from linda.channels.telegram.common import llm_text
             from linda.skills import digest
-            plan = digest.plan(agent, item["text"], lambda s, u: llm_text(agent, s, u, temp=0, task="reader", accept=_json_ok),
+            plan = digest.plan(agent, item["text"], lambda s, u: llm_text(agent, s, u, temp=0, task="reader", accept=_json_ok, json=True),
                                item.get("where", ""))
             if plan is None:                              # still busy
                 if now - item["at"] < RETRY_FOR_S:
