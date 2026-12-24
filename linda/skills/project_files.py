@@ -340,6 +340,8 @@ def button(agent, tg, data, chat_id, message_id):
         tg.edit_message(chat_id, message_id, "↩️ " + msg + (" Its tasks too." if meta.get("tasks_made") else ""))
         return "Undone"
     if act == "x":
+        meta["tasks_declined"] = True                     # the nightly self-check never asks about it again
+        agent.store.set(f"pf:{rid}", json.dumps(meta))
         tg.edit_message(chat_id, message_id, "OK, no tasks.")
         return "No tasks"
     if act == "t":

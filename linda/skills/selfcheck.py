@@ -2,8 +2,9 @@
 
 Fixed (one ↩️ Undo for all): open tasks saved twice; a task without a project whose title names exactly one; the same
 idea twice in a project (a ticked copy wins); the same '### ' entry twice in a project file.
-Asked (one tap each): a task without a project that fits one project's log; a plan whose dated items were offered as
-tasks but never made; a file still waiting for "which project?". A question is asked once.
+Asked (one tap each, at most MAX_Q a night): a task without a project that fits one project's log; a plan whose dated
+items were offered as tasks but never made (or declined); a file still waiting for "which project?". Asked once.
+What the owner undid is never fixed again (kv selfcheck:keep).
 Design: docs/superpowers/specs/2026-12-24-linda-selfcheck-design.md"""
 import datetime
 import hashlib
@@ -12,49 +13,73 @@ import pathlib
 import re
 import time
 
+MAX_Q = 8                          # questions in one night's card; the rest wait for the next nights
+PLAN_MIN_S, PLAN_MAX_S, INBOX_S = 12 * 3600, 48 * 3600, 86400
 
-# ---------------------------------------------------------------- certain fixes
+
 def _projects_dir(agent):
     return pathlib.Path(agent.data_dir) / "projects"
 
 
 def _stem(agent, project):
-    from linda.tools.tasks import _existing_project
-    p, _ = _existing_project(agent, project) if project else (None, "")
-    return p.stem if p else ""
+    from linda.tools.tasks import _existing_project, _norm
+    if not project:
+        return ""
+    p, _ = _existing_project(agent, project)
+    return p.stem if p else "?" + _norm(project)          # a project without a file still differs from another
 
 
-def _fix_tasks(agent, snap, fixed):
+def _kv_json(agent, key, default):
+    try:
+        v = json.loads(agent.store.get(key) or "null")
+    except (ValueError, TypeError):
+        v = None
+    return default if v is None else v
+
+
+def _keep(agent):
+    return set(_kv_json(agent, "selfcheck:keep", []))
+
+
+def _sha(text):
+    return hashlib.sha1(text.encode()).hexdigest()[:12]
+
+
+# ---------------------------------------------------------------- certain fixes
+def _fix_tasks(agent, snap, fixed, keep):
     from linda.tools.tasks import _existing_project, _norm, _projects_named
     rows = agent.store.q("SELECT id, title, due, priority, project, status, created, done_ts FROM tasks "
                          "WHERE status='open' ORDER BY id")
     groups = {}
     for r in rows:
-        groups.setdefault(_norm(r[1]).rstrip(" ."), []).append(r)
-    for same in groups.values():
+        key = _norm(r[1]).rstrip(" .")
+        if key and f"task:{key}" not in keep:              # emoji-only titles: no key, never "duplicates"
+            groups.setdefault(key, []).append(r)
+    for key, same in groups.items():
         kept = []
         for r in same:
             s = _stem(agent, r[4])
-            twin = next((k for k in kept if not s or not k[1] or s == k[1]), None)
-            if twin is None:
-                kept.append((r, s))
+            if not any(not s or not k or s == k for k in kept):
+                kept.append(s)
                 continue
             agent.store.x("DELETE FROM tasks WHERE id=? AND status='open'", (r[0],))
             snap["deleted"].append(list(r))
+            snap["keys"].append(f"task:{key}")
             fixed.append(f"removed a second copy of the task “{r[1]}”")
     for r in agent.store.q("SELECT id, title, project FROM tasks WHERE status='open' AND (project='' OR project IS NULL)"):
+        if f"link:{r[0]}" in keep:
+            continue
         named = _projects_named(agent, r[1])
         if len(named) == 1:
             _, name = _existing_project(agent, named[0])
-            agent.store.x("UPDATE tasks SET project=? WHERE id=?", (name or named[0], r[0]))
-            snap["relinked"].append([r[0], r[2] or ""])
+            new = name or named[0]
+            agent.store.x("UPDATE tasks SET project=? WHERE id=?", (new, r[0]))
+            snap["relinked"].append([r[0], r[2] or "", new])
+            snap["keys"].append(f"link:{r[0]}")
             fixed.append(f"linked “{r[1]}” to {named[0]}")
-    if snap["deleted"] or snap["relinked"]:
-        from linda.tools.tasks import sync_tasks_md
-        sync_tasks_md(agent)
 
 
-def _fix_ideas(text, fixed, stem):
+def _fix_ideas(text, fixed, stem, keep, keys):
     from linda.skills.digest import IDEA_LINE, _idea_key
     lines = text.split("\n")
     if "## Ideas" not in lines:
@@ -64,24 +89,26 @@ def _fix_ideas(text, fixed, stem):
     seen = {}
     for i in range(start + 1, end):
         m = IDEA_LINE.match(lines[i])
-        if m:
+        if m and _idea_key(m.group(2)):
             seen.setdefault(_idea_key(m.group(2)), []).append(i)
     drop = set()
-    for idx in seen.values():
-        if len(idx) < 2:
+    for ikey, idx in seen.items():
+        if len(idx) < 2 or f"idea:{stem}:{ikey}" in keep:
             continue
-        keep = next((i for i in idx if lines[i].startswith("- [x]")), idx[0])
-        drop |= {i for i in idx if i != keep}
-        fixed.append(f"removed a duplicate idea in {stem}: “{IDEA_LINE.match(lines[keep]).group(2)[:60]}”")
+        keep_i = next((i for i in idx if lines[i].startswith("- [x]")), idx[0])
+        drop |= {i for i in idx if i != keep_i}
+        keys.append(f"idea:{stem}:{ikey}")
+        fixed.append(f"removed a duplicate idea in {stem}: “{IDEA_LINE.match(lines[keep_i]).group(2)[:60]}”")
     return "\n".join(l for i, l in enumerate(lines) if i not in drop)
 
 
-def _fix_blocks(text, fixed, stem):
+def _fix_blocks(text, fixed, stem, keep, keys):
     parts = re.split(r"(?m)^(?=### )", text)
     out, seen = [], set()
     for p in parts:
         key = p.strip()
-        if p.startswith("### ") and key in seen:
+        if p.startswith("### ") and key in seen and f"block:{stem}:{_sha(key)}" not in keep:
+            keys.append(f"block:{stem}:{_sha(key)}")
             fixed.append(f"removed a second copy of “{p.splitlines()[0][4:60]}” in {stem}")
             continue
         seen.add(key)
@@ -90,36 +117,48 @@ def _fix_blocks(text, fixed, stem):
 
 
 def fix(agent, today) -> dict:
-    """The certain fixes, all at once. -> {"fixed": [what was done], "undo_id": "" when nothing}"""
-    snap, fixed = {"deleted": [], "relinked": [], "files": {}}, []
-    _fix_tasks(agent, snap, fixed)
-    d = _projects_dir(agent)
-    for f in sorted(d.glob("*.md")) if d.is_dir() else []:
-        before = f.read_text(encoding="utf-8")
-        after = _fix_blocks(_fix_ideas(before, fixed, f.stem), fixed, f.stem)
-        if after != before:
-            f.write_text(after, encoding="utf-8")
-            snap["files"][str(f)] = [before, hashlib.sha1(after.encode()).hexdigest()]
+    """The certain fixes. -> {"fixed": [what was done], "undo_id": "" when nothing}. The undo record is saved even
+    when something fails half-way, so whatever was done can be undone."""
+    snap, fixed, keep = {"deleted": [], "relinked": [], "files": {}, "keys": []}, [], _keep(agent)
+    uid = f"{today}-{int(time.time() * 1000) % 10 ** 8}"
+    try:
+        _fix_tasks(agent, snap, fixed, keep)
+        d = _projects_dir(agent)
+        for f in sorted(d.glob("*.md")) if d.is_dir() else []:
+            before = f.read_text(encoding="utf-8")
+            after = _fix_blocks(_fix_ideas(before, fixed, f.stem, keep, snap["keys"]), fixed, f.stem, keep,
+                                snap["keys"])
+            if after != before:
+                f.write_text(after, encoding="utf-8")
+                snap["files"][str(f)] = [before, hashlib.sha1(after.encode()).hexdigest()]
+    finally:
+        if fixed:
+            agent.store.set(f"selfcheck:undo:{uid}", json.dumps(snap, ensure_ascii=False))
+            if snap["deleted"] or snap["relinked"]:
+                from linda.tools.tasks import sync_tasks_md
+                sync_tasks_md(agent)
     if not fixed:
         return {"fixed": [], "undo_id": ""}
-    uid = f"{today}-{int(time.time()) % 100000}"
-    agent.store.set(f"selfcheck:undo:{uid}", json.dumps(snap, ensure_ascii=False))
     print(f"[selfcheck] fixed {len(fixed)}: {fixed[:5]}")
     return {"fixed": fixed, "undo_id": uid}
 
 
-def undo(agent, undo_id) -> str:
-    """Everything that fix put right goes back -> "ok" | "partly" (a file changed since is left as it is) | "nothing"."""
+def undo(agent, undo_id, remember=True) -> str:
+    """Everything that fix put right goes back, and (remember) is never fixed again -> "ok" | "partly" (a file or
+    task changed since is left as it is) | "nothing"."""
     raw = agent.store.get(f"selfcheck:undo:{undo_id}")
     if not raw:
         return "nothing"
     snap, skipped = json.loads(raw), 0
     for row in snap["deleted"]:
-        if not agent.store.q("SELECT 1 FROM tasks WHERE id=?", (row[0],)):
+        if agent.store.q("SELECT 1 FROM tasks WHERE id=?", (row[0],)):     # its id went to a newer task
+            agent.store.x("INSERT INTO tasks(title, due, priority, project, status, created, done_ts) "
+                          "VALUES (?,?,?,?,?,?,?)", tuple(row[1:]))
+        else:
             agent.store.x("INSERT INTO tasks(id, title, due, priority, project, status, created, done_ts) "
                           "VALUES (?,?,?,?,?,?,?,?)", tuple(row))
-    for tid, old in snap["relinked"]:
-        agent.store.x("UPDATE tasks SET project=? WHERE id=?", (old, tid))
+    for tid, old, new in snap["relinked"]:
+        agent.store.x("UPDATE tasks SET project=? WHERE id=? AND project=?", (old, tid, new))   # his later choice stays
     for path, (before, after_hash) in snap["files"].items():
         p = pathlib.Path(path)
         if p.exists() and hashlib.sha1(p.read_text(encoding="utf-8").encode()).hexdigest() == after_hash:
@@ -129,26 +168,19 @@ def undo(agent, undo_id) -> str:
     if snap["deleted"] or snap["relinked"]:
         from linda.tools.tasks import sync_tasks_md
         sync_tasks_md(agent)
+    if remember:                                           # he said no to these fixes: never again
+        agent.store.set("selfcheck:keep", json.dumps(sorted(_keep(agent) | set(snap.get("keys") or []))))
     agent.store.set(f"selfcheck:undo:{undo_id}", "")
     return "partly" if skipped else "ok"
 
 
 # ---------------------------------------------------------------- questions (one tap each, asked once)
-PLAN_MIN_S, PLAN_MAX_S, INBOX_S = 12 * 3600, 48 * 3600, 86400
-
-
 def _asked(agent):
-    try:
-        return set(json.loads(agent.store.get("selfcheck:asked") or "[]"))
-    except ValueError:
-        return set()
+    return set(_kv_json(agent, "selfcheck:asked", []))
 
 
 def _q(agent, qid):
-    try:
-        return json.loads(agent.store.get(f"selfcheck:q:{qid}") or "null")
-    except ValueError:
-        return None
+    return _kv_json(agent, f"selfcheck:q:{qid}", None)
 
 
 def _esc(s):
@@ -156,8 +188,8 @@ def _esc(s):
 
 
 def questions(agent, now) -> list:
-    """What is not certain, not asked before: [{key, kind, text, yes, ...}]."""
-    from linda.tools.tasks import _belongs, _existing_project
+    """What is not certain and not asked before: [{key, kind, text, yes, ...}]."""
+    from linda.tools.tasks import _belongs
     asked, out = _asked(agent), []
     d = _projects_dir(agent)
     stems = [p.stem for p in sorted(d.glob("*.md"))
@@ -168,12 +200,13 @@ def questions(agent, now) -> list:
             out.append({"key": f"link:{tid}:{fits[0]}", "kind": "link", "task": tid, "project": fits[0],
                         "text": f"Link the task “{title}” to {fits[0]}?", "yes": "Link"})
     for (k,) in agent.store.q("SELECT k FROM kv WHERE k LIKE 'pf:%' AND k NOT LIKE 'pf:seen:%' AND k != 'pf:await'"):
-        meta = _q_meta(agent, k)
-        if not meta:
+        meta = _kv_json(agent, k, None)
+        if not isinstance(meta, dict):
             continue
         rid, age = k[3:], now - float(meta.get("at") or 0)
         tasks = (meta.get("a") or {}).get("tasks") or []
-        if meta.get("saved") and tasks and meta.get("tasks_made") is None and PLAN_MIN_S <= age <= PLAN_MAX_S:
+        if (meta.get("saved") and tasks and meta.get("tasks_made") is None and not meta.get("tasks_declined")
+                and PLAN_MIN_S <= age <= PLAN_MAX_S):
             out.append({"key": f"plan:{rid}", "kind": "plan", "rid": rid,
                         "text": f"Make {len(tasks)} tasks from “{(meta.get('a') or {}).get('title', 'the plan')}” "
                                 f"({meta['saved']['stem']})?", "yes": f"Make {len(tasks)} tasks"})
@@ -185,29 +218,20 @@ def questions(agent, now) -> list:
     return [q for q in out if q["key"] not in asked]
 
 
-def _q_meta(agent, key):
-    try:
-        v = agent.store.get(key)
-        return json.loads(v) if v and v != "null" else None
-    except ValueError:
-        return None
-
-
 def run(agent, tg, now=None) -> bool:
-    """The check: fixes, questions, one message (in Tasks). False when there was nothing (no message)."""
+    """The check: fixes, up to MAX_Q questions, one message (in Tasks). False when nothing was sent; if the message
+    cannot be sent, the fixes are undone and nothing counts as asked."""
     now = now or time.time()
     r = fix(agent, datetime.date.fromtimestamp(now))
-    qs = questions(agent, now)
+    qs = questions(agent, now)[:MAX_Q]
     if not r["fixed"] and not qs:
         return False
-    asked = _asked(agent)
-    rows = []
+    rows, ids = [], []
     for i, q in enumerate(qs):
-        qid = f"{int(now) % 1000000}{i}"
+        qid = f"{int(now * 1000) % 10 ** 10}-{i}"
         agent.store.set(f"selfcheck:q:{qid}", json.dumps(q, ensure_ascii=False))
-        asked.add(q["key"])
+        ids.append(qid)
         rows.append([(f"✅ {q['yes']}", f"sc:y:{qid}"), ("✖", f"sc:n:{qid}")])
-    agent.store.set("selfcheck:asked", json.dumps(sorted(asked)[-500:]))
     head = "🧹 Daily check: " + " · ".join(x for x in (f"fixed {len(r['fixed'])}" if r["fixed"] else "",
                                                        f"{len(qs)} question{'s' if len(qs) != 1 else ''}" if qs else "")
                                          if x)
@@ -218,8 +242,15 @@ def run(agent, tg, now=None) -> bool:
     from linda.channels.telegram.telegram import topic
     with topic(tg, "tasks"):
         mid = tg.send_buttons(text, rows, here=True)
-    if mid:
-        agent.store.set(f"selfcheck:card:{mid}", json.dumps({"text": text, "rows": rows}, ensure_ascii=False))
+    if not mid:                                            # not delivered: no fix without its Undo, nothing asked
+        print("[selfcheck] the card could not be sent: fixes undone")
+        if r["undo_id"]:
+            undo(agent, r["undo_id"], remember=False)      # he never saw them: tried again next night
+        for qid in ids:
+            agent.store.set(f"selfcheck:q:{qid}", "")
+        return False
+    agent.store.set("selfcheck:asked", json.dumps(sorted(_asked(agent) | {q["key"] for q in qs})))
+    agent.store.set(f"selfcheck:card:{mid}", json.dumps({"text": text, "rows": rows}, ensure_ascii=False))
     return True
 
 
@@ -228,13 +259,14 @@ def _answer(agent, q):
     if q["kind"] == "link":
         from linda.tools.tasks import _existing_project, sync_tasks_md
         _, name = _existing_project(agent, q["project"])
-        agent.store.x("UPDATE tasks SET project=? WHERE id=? AND status='open'", (name or q["project"], q["task"]))
+        agent.store.x("UPDATE tasks SET project=? WHERE id=? AND status='open' AND (project='' OR project IS NULL)",
+                      (name or q["project"], q["task"]))
         sync_tasks_md(agent)
         return f"linked to {q['project']}"
     if q["kind"] == "plan":
         from linda.skills.project_files import make_tasks
-        meta = _q_meta(agent, f"pf:{q['rid']}")
-        if not meta or meta.get("tasks_made") is not None:
+        meta = _kv_json(agent, f"pf:{q['rid']}", None)
+        if not isinstance(meta, dict) or meta.get("tasks_made") is not None:
             return "those tasks were already made"
         made = make_tasks(agent, meta["a"]["tasks"], meta["saved"]["stem"])
         meta["tasks_made"] = made
@@ -243,8 +275,14 @@ def _answer(agent, q):
     if q["kind"] == "inbox":
         (_projects_dir(agent) / ".inbox" / q["rid"]).unlink(missing_ok=True)
         agent.store.set(f"pf:{q['rid']}", "null")
+        if agent.store.get("pf:await") == q["rid"]:
+            agent.store.set("pf:await", "")
         return "dropped"
     return "done"
+
+
+def _card(agent, message_id):
+    return _kv_json(agent, f"selfcheck:card:{message_id}", None)
 
 
 def button(agent, tg, data, chat_id, message_id) -> str:
@@ -252,24 +290,28 @@ def button(agent, tg, data, chat_id, message_id) -> str:
     if len(parts) < 3:
         return ""
     _, act, ref = parts
+    card = _card(agent, message_id)
     if act == "u":
         res = undo(agent, ref)
-        tg.edit_message(chat_id, message_id, {"ok": "↩️ The fixes are undone.",
-                                              "partly": "↩️ Undone, except files you changed since (kept as they are).",
-                                              "nothing": "These fixes were already undone."}[res])
+        line = {"ok": "↩️ The fixes are undone (and won't be made again).",
+                "partly": "↩️ Undone, except what you changed since (kept as it is).",
+                "nothing": "These fixes were already undone."}[res]
+        if card:                                           # the questions on the card stay answerable
+            card["rows"] = [r for r in card["rows"] if r[0][1] != data]
+            card["text"] += "\n" + line
+            agent.store.set(f"selfcheck:card:{message_id}", json.dumps(card, ensure_ascii=False))
+            tg.edit_message(chat_id, message_id, card["text"], card["rows"])
+        else:
+            tg.edit_message(chat_id, message_id, line)
         return "Undone"
     q = _q(agent, ref)
     if not q:
         return "Already answered"
     note = _answer(agent, q) if act == "y" else "skipped"
     agent.store.set(f"selfcheck:q:{ref}", "")
-    try:
-        card = json.loads(agent.store.get(f"selfcheck:card:{message_id}") or "null")
-    except ValueError:
-        card = None
     if card:
-        card["rows"] = [r for r in card["rows"] if not any(ref in d for _, d in r)]
-        card["text"] = card["text"].replace(f"❓ {_esc(q['text'])}", f"✓ {_esc(q['text'])} — {note}")
+        card["rows"] = [r for r in card["rows"] if not any(d.rsplit(":", 1)[-1] == ref for _, d in r)]
+        card["text"] = card["text"].replace(f"❓ {_esc(q['text'])}", f"✓ {_esc(q['text'])} — {note}", 1)
         agent.store.set(f"selfcheck:card:{message_id}", json.dumps(card, ensure_ascii=False))
         tg.edit_message(chat_id, message_id, card["text"], card["rows"])
     return note[:60]

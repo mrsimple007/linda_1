@@ -69,6 +69,8 @@ assert SC.undo(ag, r["undo_id"]) == "ok"
 assert (P / "simple-quizzer-bot.md").read_text() == QUIZ
 assert ag.store.q("SELECT count(*) FROM tasks WHERE id=?", (a2,))[0][0] == 1
 assert ag.store.q("SELECT project FROM tasks WHERE id=?", (c1,))[0][0] == ""
+assert SC.fix(ag, TODAY)["fixed"] == []                                      # undone: not redone
+ag.store.set("selfcheck:keep", "[]")                                         # (start over for the next check)
 r2 = SC.fix(ag, TODAY)
 (P / "simple-quizzer-bot.md").write_text((P / "simple-quizzer-bot.md").read_text() + "- my edit\n")
 assert SC.undo(ag, r2["undo_id"]) == "partly"                                # tasks back, the edited file kept
@@ -148,4 +150,93 @@ assert S.JOB_ACTIONS["selfcheck"] == "selfcheck"
 assert {"id": "selfcheck", "at": "00:45", "action": "selfcheck", "grace_h": 11} in C._fix_schedule([])
 from linda.channels.telegram import common as CM, routing  # noqa: E402
 assert "check" in CM._DESC and routing.on_telegram_button(ag, tg, "sc:n:zz", 1, 2) is not None
+# ---- 4. fixes from the review
+def fresh(title, project=""):
+    return add(title, project)
+
+
+# I1: an Undo holds: the next night does not redo the same fix
+ag.store.x("DELETE FROM tasks")
+k1, k2 = fresh("Keep both please"), fresh("Keep both please")
+r = SC.fix(ag, TODAY)
+assert SC.undo(ag, r["undo_id"]) == "ok"
+assert SC.fix(ag, TODAY)["fixed"] == [] and ag.store.q("SELECT count(*) FROM tasks WHERE title='Keep both please'")[0][0] == 2
+# I4: the deleted task comes back even when its id was taken meanwhile; a relink undo spares a project set since
+ag.store.x("DELETE FROM tasks")
+fresh("Twin task")
+t2 = fresh("Twin task")
+r = SC.fix(ag, TODAY)
+ag.store.x("DELETE FROM tasks WHERE id=?", (t2,))                                     # (gone already)
+newer = fresh("A new task")                                                           # takes the freed id
+assert newer == t2
+assert SC.undo(ag, r["undo_id"]) == "ok"
+assert ag.store.q("SELECT count(*) FROM tasks WHERE title='Twin task'")[0][0] == 2
+assert ag.store.q("SELECT title FROM tasks WHERE id=?", (newer,))[0][0] == "A new task"
+ag.store.x("DELETE FROM tasks")
+lk = fresh("Push SimpleQuizzer reels")
+r = SC.fix(ag, TODAY)
+ag.store.x("UPDATE tasks SET project='Drivers Licence Preparation' WHERE id=?", (lk,))  # he moved it since
+SC.undo(ag, r["undo_id"])
+assert ag.store.q("SELECT project FROM tasks WHERE id=?", (lk,))[0][0] == "Drivers Licence Preparation"
+# emoji-only titles are never one "duplicate" group
+ag.store.x("DELETE FROM tasks")
+fresh("🚗")
+fresh("💊")
+assert SC.fix(ag, TODAY)["fixed"] == []
+# I7: a crash half-way keeps what was already done undoable
+ag.store.x("DELETE FROM tasks")
+fresh("Crash twin")
+fresh("Crash twin")
+real_blocks = SC._fix_blocks
+SC._fix_blocks = lambda *a: (_ for _ in ()).throw(OSError("disk"))
+try:
+    SC.fix(ag, TODAY)
+except OSError:
+    pass
+SC._fix_blocks = real_blocks
+uids = [k for (k,) in ag.store.q("SELECT k FROM kv WHERE k LIKE 'selfcheck:undo:%' AND v LIKE '%Crash twin%'")]
+assert uids and SC.undo(ag, uids[-1].split(":", 2)[2]) == "ok"
+assert ag.store.q("SELECT count(*) FROM tasks WHERE title='Crash twin'")[0][0] == 2
+# I5: a plan he said "No tasks" to is never asked about again
+from linda.skills import project_files as PF  # noqa: E402
+ag.store.set("pf:plan3", json.dumps({**PLAN_META, "at": time.time() - 20 * 3600}))
+PF.button(ag, tg, "pf:x:plan3", 1, 2)
+assert not [q for q in SC.questions(ag, time.time()) if q["key"] == "plan:plan3"]
+# I2 / I3 / I6: many questions: capped, exact ids, undo keeps the rest of the card
+ag.store.x("DELETE FROM tasks")
+ag.store.set("selfcheck:asked", "[]")
+for i in range(14):
+    fresh(f"Studied tickets {i} with vojdenie")                                  # each fits the driving log
+fresh("Dup here")
+fresh("Dup here")
+tg = TG()
+assert SC.run(ag, tg)
+html, rows = tg.out[-1]
+qrows = [r for r in rows if r[0][1].startswith("sc:y:")]
+assert len(qrows) == SC.MAX_Q, len(qrows)
+assert len({r[0][1] for r in qrows}) == len(qrows) and all("-" in r[0][1] for r in qrows)
+first = qrows[0][0][1]
+SC.button(ag, tg, first, 1, 77)
+left = tg.edits[-1][1]
+assert len([r for r in left if r[0][1].startswith("sc:y:")]) == SC.MAX_Q - 1             # only that one row gone
+SC.button(ag, tg, rows[-1][0][1], 1, 77)                                          # Undo fixes
+assert len([r for r in tg.edits[-1][1] if r[0][1].startswith("sc:y:")]) == SC.MAX_Q - 1   # questions still there
+assert "undone" in tg.edits[-1][0]
+left_over = SC.questions(ag, time.time())
+assert len([q for q in left_over if q["kind"] == "link"]) == 14 - SC.MAX_Q                                              # the rest wait for next night
+# I3: a card that fails to send: the fixes are undone, nothing is marked asked
+ag.store.x("DELETE FROM tasks")
+fresh("Lost dup")
+fresh("Lost dup")
+
+
+class DeadTG(TG):
+    def send_buttons(self, *a, **k):
+        return None
+
+
+before_asked = ag.store.get("selfcheck:asked")
+assert SC.run(ag, DeadTG()) is False
+assert ag.store.q("SELECT count(*) FROM tasks WHERE title='Lost dup'")[0][0] == 2
+assert ag.store.get("selfcheck:asked") == before_asked
 print("all selfcheck tests passed")
