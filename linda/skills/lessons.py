@@ -485,8 +485,9 @@ REVIEW_BACK_DAYS = 14
 
 def _review_day(agent, tg, when):
     """/lessons review 2026-12-23: that day reviewed now (yesterday or up to REVIEW_BACK_DAYS back), its report sent."""
+    m = re.search(r"\d{4}-\d\d-\d\d", when or "")         # anything around the date (a copied bullet) is ignored
     try:
-        day = datetime.date.fromisoformat(when)
+        day = datetime.date.fromisoformat(m.group(0) if m else "")
     except ValueError:
         tg.send("Usage: /lessons review 2026-12-23")
         return

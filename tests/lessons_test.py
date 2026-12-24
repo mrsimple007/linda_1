@@ -379,6 +379,9 @@ L.review = (lambda real: (lambda agent, d, llm=None: (seen_days.append(d), real(
 seen_days = []
 L.command(ag, tg, f"review {day}")
 assert seen_days == [day]
+L.command(ag, tg, f"review {day}\n •")                                         # a stray bullet copied with it
+L.command(ag, tg, f"review  {day}.")
+assert seen_days == [day, day, day]
 assert tg.out[-1][0].startswith("Nothing to learn from") or tg.out[-1][0].startswith("💾"), tg.out[-1][0]
 
 print("all lessons tests passed")
