@@ -923,11 +923,10 @@ def _command(agent, tg, rest, region="norway"):
             tg.send_file(str(r["path"]), caption=letter_caption(r))   # only the .docx: the checks go to the log
             print("[phd] letter checks:", "; ".join(r["mismatch"] + r["check"])[:1500])
             from linda.skills import inbox
-            if inbox.configured():                        # the ad wants an email: the approval card follows
-                try:
-                    offer_email(agent, tg, what, r["path"], row)
-                except Exception as e:
-                    print("[phd] email offer:", repr(e)[:150])
+            try:                                          # the package (one PDF + checklist), and the email card
+                offer_email(agent, tg, what, r["path"], row, letter_text=r.get("letter"), email=inbox.configured())
+            except Exception as e:
+                print("[phd] package / email offer:", repr(e)[:150])
         return _background(tg, "Motivation letter", job)
     if sub == "email":                                    # /email norway 3: an application email as a Gmail draft
         what = rest[len(words[0]):].strip()

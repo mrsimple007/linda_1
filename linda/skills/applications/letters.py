@@ -37,20 +37,25 @@ def unknown_numbers(letter, facts, ad_body):
                   and not re.fullmatch(r"(19|20)\d\d", x.rstrip(".,")))
 
 
-PHD_LENGTH = ("Length: 700 to 800 words. Opening about 80 words, the research paragraph about 110 words, the "
-              "current-work paragraph about 90 words, each numbered item 60 to 80 words in three or four sentences (what "
+PHD_LENGTH = ("Length: 520 to 620 words, one page. Opening about 60 words, the research paragraph about 90 words, the "
+              "current-work paragraph about 80 words, each numbered item 40 to 55 words in two or three sentences (what "
               "the ad asks for, in its words; what he did, with names and numbers; why that is directly relevant to this "
               "project), closing about 60 words.")
 JOB_LENGTH = ("Length: 350 to 450 words. It is a job, not a PhD: follow section 7b, no research-plan language. Opening "
               "about 60 words, one paragraph on his most relevant work about 100 words, three numbered items 50 to 70 "
               "words each (what the role asks for, in its words; what he did, with names and numbers; why it matters "
               "for this team), closing about 40 words.")
-LETTER_KINDS = {"PhD": ("PhD motivation letter", "7", PHD_LENGTH, (650, 800)),
-                "Job": ("job cover letter", "7b", JOB_LENGTH, (330, 480))}
+LETTER_KINDS = {"PhD": ("PhD motivation letter", "7", PHD_LENGTH, (520, 620)),     # one page: committees skim
+                "Job": ("job cover letter", "7b", JOB_LENGTH, (330, 450))}
 
 
 LETTER_SYS = (
     "You write one {what} for Muslimbek. Facts, structure and writing rules:\n\n{ctx}\n\n"
+    "Never repeat a fact: each project, number and tool appears once in the whole letter. Never write an address, "
+    "department, city or person's name that is not in the ad or in section 2 (the address block is the institution "
+    "and 'Recruitment Committee' only). If the ad is a Marie Skłodowska-Curie / doctoral network position, give two "
+    "or three sentences on why its training programme, secondments and network matter to him. If the ad's field is "
+    "one he has no experience in, say so honestly in one sentence and how he will close the gap; never pretend.\n"
     "Use ONLY facts from section 2. A fact the letter needs that is not there goes in [square brackets] and in "
     "CHECK. Never claim a skill from the 'never claim' list. Every requirement of the ad he does not meet goes in "
     "MISMATCH (not in the letter). Today is {today}.\n"
@@ -257,23 +262,34 @@ def send_prep(agent, tg, ref):
     return _phd._background(tg, "Interview prep", job)
 
 
-def offer_email(agent, tg, what, letter=None, ref=None, force=False):
-    """Builds the application email and sends you the approval card (Approve & send / Save as draft / Decline).
-    Only when the ad asks for applications by email and has an address, unless force (/email). -> True if offered."""
+def offer_email(agent, tg, what, letter=None, ref=None, force=False, letter_text=None, email=True):
+    """The application package (one PDF, sent to you with its checklist) and, when the ad asks for applications by
+    email and has an address (or force: /email) and Gmail is set up (email), the approval card (Approve & send /
+    Save as draft / Decline). Nothing is ever sent without the tap. -> True if the email card was offered."""
     from linda.channels.telegram.telegram import esc
     from linda.skills.applications import mailer
-    r = mailer.build(agent, what, letter)
-    if not force and not (r["by_email"] and r["to"]):
+    r = mailer.build(agent, what, letter, letter_text=letter_text)
+    pkg = r.get("package")
+    if pkg:
+        tg.send_file(str(pkg["path"]), caption=f"📦 Application package · {pkg['pages']} pages · "
+                                               f"{_phd._short(r['title'], 60)}")
+    if not email or (not force and not (r["by_email"] and r["to"])):
         print(f"[phd] no email application for {r['title'][:60]} (by_email={r['by_email']}, to={r['to'][:1]})")
+        if pkg:
+            tg.send_buttons("📦 <b>Application package</b> · " + esc(_phd._short(r["title"], 80)) + "\n"
+                            + "\n".join(esc(x) for x in r["checklist"])
+                            + (f"\n🔗 Apply: {esc(r['link'])}" if r.get("link") else ""), [], here=True)
         return False
     pid = mailer.save_pending(agent.store, r, ref)
-    lines = [f"📧 <b>Application email</b> · {esc(_phd._short(r['title'], 80))}",
+    head = (f"📦 <b>Application package ready</b> · {esc(_phd._short(r['title'], 80))}\n"
+            + "\n".join(esc(x) for x in r["checklist"]) + "\n") if pkg else ""
+    lines = [head + f"📧 <b>Application email</b> · {esc(_phd._short(r['title'], 80))}",
              f"To: {esc(r['to'][0]) if r['to'] else '<b>no address in the ad</b> (Save as draft and add it in Gmail)'}",
              f"Subject: {esc(r['subject'])}", f"<blockquote>{esc(r['body'])}</blockquote>",
              "📎 " + esc(", ".join(r["attached"]))]
     if len(r["to"]) > 1:
         lines.append("Other addresses in the ad: " + esc(", ".join(r["to"][1:4])))
-    if r["missing"]:
+    if r["missing"] and not pkg:
         lines.append("⚠️ The ad also asks for: " + esc("; ".join(r["missing"])) + " (send them to me as files)")
     if not r["by_email"]:
         lines.append(f"⚠️ The ad seems to want its online form: {esc(r['link'])}")

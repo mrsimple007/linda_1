@@ -62,8 +62,21 @@ def latest_letter(cfg, title):
 PENDING_DAYS = 3
 
 
-def build(agent, what, letter=None):
-    """-> dict with the email (EmailMessage), to, subject, body, files, attached, missing, by_email, title, link."""
+DEFAULT_KINDS = ["cv", "master_diploma", "master_transcript", "bachelor_diploma", "bachelor_transcript",
+                 "diploma_supplement", "recommendation", "publication_list"]   # when the AI could not pick
+
+
+def _docx_text(path):
+    try:
+        import docx
+        return "\n\n".join(p.text for p in docx.Document(str(path)).paragraphs if p.text.strip())
+    except Exception:
+        return ""
+
+
+def build(agent, what, letter=None, letter_text=None):
+    """-> dict with the email (EmailMessage), to, subject, body, files, attached, missing, by_email, title, link, and,
+    when the letter's text is known, package (one PDF: letter + documents in order) and checklist."""
     from linda.skills import phd
     from linda.skills.applications import documents
     cfg = agent.cfg
@@ -79,16 +92,33 @@ def build(agent, what, letter=None):
                    f"REFERENCE: {ref or 'none'}\n\nAD:\n{text[:7000]}", temp=0.2)
     obj = phd._json(raw) or {}
     to = recipients(text)
-    attach = [letter] + [p for k in obj.get("attach") or [] if k in stored for p in stored[k]]
-    subject = str(obj.get("subject") or f"Application: {title}" + (f" ({ref})" if ref else ""))[:180]
-    body = phd.tidy(str(obj.get("body") or "")) or (f"Dear Sir/Madam,\n\nPlease find attached my application for "
-                                                   f"{title}.\n\nYours faithfully,\nMuslimbek Abdurahimov")
+    kinds = [k for k in (obj.get("attach") or [k for k in DEFAULT_KINDS if k in stored]) if k in stored]
+    attach = [letter] + [p for k in kinds for p in stored[k]]
+    subject = str(obj.get("subject") or f"Application: {title}" + (f", {employer}" if employer else "")
+                  + (f" ({ref})" if ref else ""))[:180]
+    missing = [str(x) for x in obj.get("missing") or []][:8]
+    text_ = letter_text or _docx_text(letter)
+    pkg = None
+    if text_:                                              # one PDF in the order committees read it
+        from linda.skills.applications import package
+        pkg = package.build(cfg, text_, kinds, pathlib.Path(letter).parent.parent / "packages"
+                            / f"{pathlib.Path(letter).stem} - package.pdf", stored)
+    contents = ", ".join(dict.fromkeys(label for label, _ in pkg["parts"])) if pkg else ""
+    body = phd.tidy(str(obj.get("body") or "")) or (
+        f"Dear Sir/Madam,\n\nPlease find attached my application for the {title} position"
+        + (f" at {employer}" if employer else "") + "."
+        + (f" The attached PDF contains: {contents}." if contents else "")
+        + "\n\nI would be glad to provide any further information.\n\nYours faithfully,\nMuslimbek Abdurahimov")
+    if pkg:
+        attach = [pkg["path"]]
     files = [str(p) for p in attach]
     msg = compose(to[0] if to else "", subject, body, files)
+    from linda.skills.applications import package as _pk
     return {"email": msg, "to": to, "subject": subject, "body": body, "files": files,
-            "attached": [p.name.split("__", 1)[-1] for p in attach],
-            "missing": [str(x) for x in obj.get("missing") or []][:8], "by_email": obj.get("by_email") is not False,
-            "title": title, "link": link}
+            "attached": [pathlib.Path(p).name.split("__", 1)[-1] for p in attach],
+            "missing": missing, "by_email": obj.get("by_email") is not False,
+            "title": title, "link": link, "package": pkg,
+            "checklist": _pk.checklist(pkg, missing, wanted=kinds or ["cv"]) if pkg else []}
 
 
 def compose(to, subject, body, files):

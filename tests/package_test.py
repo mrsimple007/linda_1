@@ -77,4 +77,70 @@ r2 = PK.build(empty, LETTER, ["cv"], tmp / "pkg2.pdf")
 assert r2["pages"] >= 1 and [l for l, _ in r2["parts"]] == ["Motivation letter"]
 assert any(l.startswith("⚠️ CV") for l in PK.checklist(r2, missing=[], wanted=["cv"]))
 
+
+# ---- wired in: the email carries ONE PDF; the card shows the checklist; no Gmail: the PDF and checklist still come
+import json  # noqa: E402
+from linda.skills import phd  # noqa: E402
+from linda.skills.applications import letters as LT, mailer as M  # noqa: E402
+letters_dir = tmp / "data" / "phd" / "letters"
+letters_dir.mkdir(parents=True, exist_ok=True)
+(letters_dir / "Motivation letter - FRESCI - Doctoral Candidate.docx").write_bytes(b"x")
+AD = "Where to apply E-mail info@fre-sci.com. Send CV, motivation letter, transcripts, referees, a code sample."
+phd.resolve = lambda cfg, what: ("Doctoral Candidate", "FRESCI", AD, "", "https://www.fre-sci.com/join-us", None, "")
+phd._ai_what = lambda agent, what: what
+phd.context = lambda cfg, *s: "facts"
+phd._llm = lambda agent, system, user, temp=0.1: json.dumps(
+    {"attach": ["cv", "master_transcript", "recommendation"], "missing": ["Code sample or technical note"],
+     "by_email": True, "subject": "Application: Doctoral Candidate", "body": "Dear Members,\n\nPlease find attached."})
+
+
+class Ag:
+    pass
+
+
+ag = Ag()
+ag.cfg = cfg
+r = M.build(ag, "x", letter_text=LETTER)
+assert len(r["files"]) == 1 and r["files"][0].endswith(".pdf") and r["package"]["pages"] >= 5
+assert any(l.startswith("⚠️ Code sample") for l in r["checklist"])
+assert len(list(r["email"].iter_attachments())) == 1
+
+
+class TG:
+    def __init__(self):
+        self.files, self.cards = [], []
+
+    def send_file(self, path, caption=""):
+        self.files.append((path, caption))
+
+    def send_buttons(self, html, rows, chat_id=None, **kw):
+        self.cards.append((html, rows))
+        return 1
+
+
+class KV(dict):
+    def get(self, k):
+        return dict.get(self, k)
+
+    def set(self, k, v):
+        self[k] = v
+
+
+ag.store = KV()
+tg = TG()
+assert LT.offer_email(ag, tg, "x", letter_text=LETTER)
+assert tg.files and tg.files[0][0].endswith(".pdf") and "Application package" in tg.files[0][1]
+html, rows = tg.cards[-1]
+assert "📦" in html and "✅ CV" in html and "⚠️ Code sample" in html and rows[0][0][0] == "✅ Approve & send"
+tg2 = TG()
+assert LT.offer_email(ag, tg2, "x", letter_text=LETTER, email=False) is False          # no Gmail: no email card...
+assert tg2.files and tg2.cards and not tg2.cards[-1][1] and "✅ CV" in tg2.cards[-1][0]   # ...the PDF and checklist
+# the AI gave nothing: the usual documents, and a real email text, not "application for phd"
+phd._llm = lambda agent, system, user, temp=0.1: ""
+r = M.build(ag, "x", letter_text=LETTER)
+assert "CV" in [l for l, _ in r["package"]["parts"]] and "Doctoral Candidate" in r["body"] and "FRESCI" in r["body"]
+# a tighter letter
+assert LT.LETTER_KINDS["PhD"][3] == (520, 620) and LT.LETTER_KINDS["Job"][3] == (330, 450)
+for rule in ("never repeat", "address", "doctoral network", "honest"):
+    assert rule in LT.LETTER_SYS.lower(), rule
 print("all package tests passed")
