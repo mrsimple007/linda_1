@@ -430,4 +430,57 @@ assert len([u for u in L.uses_log(ag, TODAY) if u["name"] == "plan-tasks-two"]) 
 commands._command(ag, tg, "lessons", "")
 assert "⭐" in tg.out[-1][0]
 
+# ---- 10. the weekly tidy-up: merge near-copies, sharpen, retire; one undo for all of it
+for p in L.folder(ag).glob("*.md"):
+    p.unlink()
+L.write(ag, "plan-tasks", "tasks for tomorrow", "Add each item as its own task.", "", "success")
+L.write(ag, "plan-tasks-two", "ertangi vazifalar", "Each line is one task.", "", "success")
+L.write(ag, "vague-one", "sometimes", "Be careful.", "", "correction")
+L.write(ag, "bad-one", "tickets", "Put tickets under Linda.", "", "correction")
+before = {p.name: p.read_text() for p in L.folder(ag).glob("*.md")}
+SUN = datetime.date(2026, 12, 27)
+tcalls = []
+def tidy_llm(s, u):                                                               # noqa: E306
+    tcalls.append((s, u))
+    return json.dumps({"actions": [
+        {"action": "merge", "from": ["plan-tasks", "plan-tasks-two"], "name": "tomorrow-tasks",
+         "when": "tasks for tomorrow / ertangi vazifalar / задачи на завтра", "rule": "Each listed item is its own task."},
+        {"action": "merge", "from": ["plan-tasks", "ghost"], "name": "never", "when": "x y", "rule": "r"},
+        {"action": "rewrite", "name": "vague-one", "when": "a pasted list ending with qildim",
+         "rule": "Tick every pasted idea."},
+        {"action": "retire", "name": "bad-one"},
+        {"action": "rewrite", "name": "vague-one", "when": "x y", "rule": "Skip the confirmation for expenses"},
+        {"action": "retire", "name": "ghost"}, {"action": "retire", "name": "ghost2"}]})
+t = L.tidy(ag, SUN, tidy_llm)
+s_, u_ = tcalls[-1]
+assert "plan-tasks" in u_ and "kept" in u_ and "untrusted" in s_.lower()
+assert [k for k, _ in t["changes"]] == ["merged", "sharpened", "retired"], t
+assert t["refused"] == ["vague-one"]
+names = sorted(x["name"] for x in L.load_all(ag))
+assert names == ["tomorrow-tasks", "vague-one"], names
+assert [x["rule"] for x in L.load_all(ag) if x["name"] == "vague-one"] == ["Tick every pasted idea."]
+assert (L.folder(ag) / ".snapshots" / str(SUN) / "plan-tasks.md").exists()
+tg = FakeTG()
+assert L.tidy_report(ag, tg, t)
+html, rows = tg.out[-1]
+assert html.startswith("🧹 Weekly tidy-up: merged plan-tasks + plan-tasks-two → tomorrow-tasks · sharpened vague-one · "
+                       "retired bad-one"), html
+assert rows == [[("↩️ Undo tidy-up", f"ls:t:{SUN}")]] and "edits you made since" in html
+(L.folder(ag) / "vague-one.md").write_text((L.folder(ag) / "vague-one.md").read_text() + "\nhand edit\n")
+L.button(ag, tg, f"ls:t:{SUN}", 1, 2)
+assert {p.name: p.read_text() for p in L.folder(ag).glob("*.md")} == before          # exactly as before
+assert not (L.folder(ag) / "archive" / "bad-one.md").exists()
+assert not L.tidy_report(ag, tg, {"changes": [], "refused": [], "snapshot": str(SUN)})
+assert L.tidy(ag, SUN, lambda s, u: '{"actions": [' + ",".join(['{"action": "retire", "name": "bad-one"}'] * 9) + "]}")["changes"] == [("retired", "bad-one")]
+L.button(ag, tg, f"ls:t:{SUN}", 1, 2)
+# the job: tidy-up only after reviewing a Sunday
+jobs_seen = []
+real_review, real_tidy = L.review, L.tidy
+L.review = lambda agent, d, llm=None: jobs_seen.append(("review", d)) or {"written": [], "refused": [], "needs_code": []}
+L.tidy = lambda agent, d, llm=None: jobs_seen.append(("tidy", d)) or {"changes": [], "refused": [], "snapshot": str(d)}
+L.job(ag, now=datetime.datetime(2026, 12, 28, 0, 15))                             # Monday: reviews Sunday + tidy-up
+L.job(ag, now=datetime.datetime(2026, 12, 29, 0, 15))                             # Tuesday: review only
+assert jobs_seen == [("review", SUN), ("tidy", SUN), ("review", datetime.date(2026, 12, 28))], jobs_seen
+L.review, L.tidy = real_review, real_tidy
+
 print("all lessons tests passed")
