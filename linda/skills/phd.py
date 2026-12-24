@@ -816,13 +816,22 @@ def send_letter(tg, letter):
     tg.send_html(esc(letter.strip()), plain=letter.strip())
 
 
+STARTED = {"Motivation letter": "Writing your letter and building the package (about 2 minutes). I'll send the "
+                                 "letter, the PDF and the email card here.",
+           "Interview prep": "Preparing your interview sheet (about a minute). I'll send it here."}
+
+
 def _background(tg, title, job):
+    """A long job in its own thread. He always hears about it: when it starts, when another job is still running,
+    and when it fails."""
     if not _busy.acquire(blocking=False):
-        print(f"[phd] {title}: still busy with the last job, not started")   # no message: you asked for none
+        print(f"[phd] {title}: still busy with the last job, not started")
+        tg.send_styled(title, icon="⏳", intro="I'm still finishing the previous job. Send it again in a minute.")
         return None
 
     from linda.channels.telegram.telegram import restore, snapshot, topic
     where = snapshot()                                    # written privately: the letter comes there and to PhD
+    tg.send_styled(title, icon="⏳", intro=STARTED.get(title, "Working on it… I'll send it here when it's ready."))
 
     def work():
         try:
@@ -835,7 +844,13 @@ def _background(tg, title, job):
                 with restore(where), only("private"):
                     tg.send_styled(title, icon="✍️", intro=str(e))
                 return
-            print(f"[phd] {title} failed (no message sent):", repr(e)[:300])
+            print(f"[phd] {title} failed:", repr(e)[:300])
+            try:
+                with restore(where):
+                    tg.send_styled(title, icon="⚠️", intro=f"Something went wrong: {str(e)[:150] or type(e).__name__}. "
+                                                         "Try again in a few minutes.")
+            except Exception:
+                pass
             from linda import health
             health.record(getattr(tg, "agent", None) or _AGENT.get("a"), title, e)
         finally:
@@ -914,7 +929,7 @@ def _command(agent, tg, rest, region="norway"):
             what = target_from_reply(agent.cfg, replied_to()) or ""
         if not what:
             return tg.send_styled("Motivation letter", icon="✍️", intro=esc(HELP))
-        print("[phd] writing a letter for", what[:80])   # no "writing…" message: only the .docx comes
+        print("[phd] writing a letter for", what[:80])
 
         def job():
             r = write_letter(agent, what)

@@ -405,4 +405,70 @@ r2 = LT.resolve({}, AD2)
 assert r2[4] == "https://www.fre-sci.com/join-us", r2[4]
 assert LT.resolve({}, "Job\nML Engineer\nNo link here. " + "x " * 300)[4] == ""
 assert "send_buttons(\"\\n\".join(lines), buttons, here=True)" in open(LT.__file__).read()   # the card: where he wrote
+
+# a pasted ad is remembered; a sheet row Linda cannot read (EURAXESS) uses the pasted ad that matches its title
+import tempfile as _tf  # noqa: E402
+cfg_ads = {"data_dir": _tf.mkdtemp()}
+FRESCI = ("Offer Description\nFRESCI is seeking a Doctoral Candidate to join a Marie Skłodowska-Curie Doctoral Network. "
+          "36-month MSCA employment contract with full social security coverage. " + "Details. " * 60)
+LT.resolve(cfg_ads, FRESCI)
+assert len(list((pathlib.Path(cfg_ads["data_dir"]) / "phd" / "ads").glob("*.txt"))) == 1
+LT.resolve(cfg_ads, FRESCI)
+assert len(list((pathlib.Path(cfg_ads["data_dir"]) / "phd" / "ads").glob("*.txt"))) == 1     # once, not per call
+real = (LT._phd.parse_ref, LT._phd.ref_label, LT._phd.Sheet)
+
+
+class _Sheet:
+    def __init__(self, cfg, tab):
+        pass
+
+    def rows(self, a, b):
+        return [["Doctoral Candidate (PhD Student) — MSCA Employment Contract", "Spain", "", "31.12.2026",
+                 "https://euraxess.ec.europa.eu/jobs/123", "", "PhD"]]
+
+
+LT._phd.parse_ref = lambda cfg, w: ("Sheet1", 233) if w.strip() == "233" else None
+LT._phd.ref_label = lambda cfg, ref: "row 233"
+LT._phd.Sheet = _Sheet
+got = LT.resolve(cfg_ads, "233")
+assert "FRESCI is seeking" in got[2] and got[0].startswith("Doctoral Candidate"), got[:3]
+other = {"data_dir": _tf.mkdtemp()}
+try:
+    LT.resolve(other, "233")                                                              # nothing pasted: asks
+    raise AssertionError("must ask for the ad")
+except LT._phd.InputProblem as e:
+    assert "EURAXESS" in str(e)
+LT._phd.parse_ref, LT._phd.ref_label, LT._phd.Sheet = real
+
+# a background job (letter + package, searches, prep) says it started, says when it is busy, says when it failed
+import threading as _th, time as _time  # noqa: E402
+
+
+class _TGs:
+    def __init__(self):
+        self.said = []
+
+    def send_styled(self, title, sections=(), footer="", icon="", intro=""):
+        self.said.append(f"{icon} {title}: {intro}")
+
+
+gate = _th.Event()
+t = _TGs()
+phd._background(t, "Motivation letter", lambda: gate.wait(5))
+assert t.said and "Writing" in t.said[0] and "minutes" in t.said[0], t.said
+phd._background(t, "Motivation letter", lambda: None)
+assert "still" in t.said[-1].lower(), t.said                                   # busy: said, not silent
+gate.set()
+for _ in range(50):
+    if phd._busy.acquire(blocking=False):
+        phd._busy.release()
+        break
+    _time.sleep(0.05)
+t2 = _TGs()
+phd._background(t2, "Motivation letter", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+for _ in range(50):
+    if len(t2.said) >= 2:
+        break
+    _time.sleep(0.05)
+assert len(t2.said) == 2 and "went wrong" in t2.said[-1].lower(), t2.said
 print("all phd tests passed")

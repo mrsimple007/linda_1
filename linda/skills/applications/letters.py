@@ -160,10 +160,42 @@ def _ad_link(text):
     return next((u for u in urls if re.search(r"apply|join|career|job|vacanc|position|recruit", u, re.I)), urls[-1])
 
 
+def _ads_dir(cfg):
+    return pathlib.Path(cfg.get("data_dir", "data")).expanduser() / "phd" / "ads"
+
+
+def _remember_ad(cfg, text):
+    """Every pasted ad is kept (once), so a sheet row Linda cannot read can use it later."""
+    import hashlib
+    try:
+        d = _ads_dir(cfg)
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"{hashlib.sha1(text.strip().encode()).hexdigest()[:12]}.txt"
+        if not f.exists():
+            f.write_text(text.strip(), encoding="utf-8")
+    except OSError as e:
+        print("[letters] could not remember the ad:", repr(e)[:100])
+
+
+def _pasted_for(cfg, title):
+    """The pasted ad whose text holds most of this row's title words (at least 60%), or ''."""
+    words = {w for w in re.findall(r"\w+", title.lower()) if len(w) > 3}
+    best, score = "", 0.0
+    d = _ads_dir(cfg)
+    for f in d.glob("*.txt") if d.is_dir() else []:
+        text = f.read_text(encoding="utf-8", errors="ignore")
+        have = set(re.findall(r"\w+", text.lower()))
+        s = len(words & have) / len(words) if words else 0
+        if s > score:
+            best, score = text, s
+    return best if score >= 0.6 else ""
+
+
 def resolve(cfg, what):
     """'/norway letter …' argument -> (title, employer, ad text, reference, link, deadline date or None, short info)."""
     w = what.strip()
-    if len(w) > 400:                                      # the ad itself, pasted
+    if len(w) > 400:                                      # the ad itself, pasted (and remembered for its row)
+        _remember_ad(cfg, w)
         return _ad_title(w), "", w, "", _ad_link(w), _phd.ad_deadline(w), ""
     m = re.search(r"jobbnorge\.no/\S*?(\d{5,7})", w) or re.fullmatch(r"(\d{5,7})", w)
     if m:
@@ -194,6 +226,10 @@ def resolve(cfg, what):
             return (r[0].strip(), r[1].strip(), j["text"], "", r[4].strip(), _phd.parse_deadline(r[3]) or j["deadline"],
                     r[6].strip())
         if not jm:
+            pasted = _pasted_for(cfg, r[0])                # an ad he pasted for this position earlier
+            if pasted:
+                return (r[0].strip(), r[1].strip(), pasted, "", r[4].strip(),
+                        _phd.parse_deadline(r[3]) or _phd.ad_deadline(pasted), r[6].strip())
             site = "EURAXESS, which blocks automated reading" if "euraxess" in r[4].lower() else \
                 "not a Jobbnorge, NAV or Arbeitsagentur ad, so I cannot read it"
             raise _phd.InputProblem(f"{label.capitalize()} ({_phd._short(r[0], 60)}) is on {site}. Paste the full ad text after "

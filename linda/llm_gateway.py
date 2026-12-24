@@ -19,6 +19,7 @@ import time
 
 ROUTES = {"reader": ["gemini-[0-9]*", "groq", "groq-20b", "mistral", "gemini-lite-*", "groq-qwen"],
           "scoring": ["gemini-[0-9]*", "groq", "groq-20b", "mistral", "gemini-lite-*", "groq-qwen"],
+          "router": ["groq", "groq-20b", "gemini-lite-*", "gemini-[0-9]*", "mistral", "groq-qwen"],   # short, fast
           "general": []}                                   # [] = the configured order (config.yaml providers)
 SMALL = {"groq": 6000}                                     # name prefix -> max prompt tokens per call
 CACHE_S, CACHE_MAX = 900, 200

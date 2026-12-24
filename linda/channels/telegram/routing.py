@@ -240,7 +240,6 @@ def lesson_signal(m):
     return False
 
 
-@handler(7)
 def job_ad(m):
     """A job / PhD ad, however it came: what he wants is read from the whole message before any other rule. A letter
     wish anywhere → handed on as /letter; 'save' → kept as a note; no clear wish → one-tap question (never a guess)."""
@@ -382,6 +381,40 @@ def undo(m):
     from linda.skills import lessons
     lessons.signal(m.agent, "undo", message=batch.get("text", ""), undone=labels,
                    which=str(which))
+    return True
+
+
+@handler(33)
+def ai_first(m):
+    """Every ordinary message: one AI call reads it with its context and decides what it is for (airoute.py). Exact
+    rules ran before this; the old word rules after it run only when no AI answered."""
+    from linda.channels.telegram import airoute
+    if airoute.exempt(m):
+        return False
+    d = airoute.decide(m)
+    if d is None:                                          # no AI: the rules, an ad still never a client
+        return job_ad(m)
+    route, target = d["route"], str(d.get("target") or "").strip()
+    if route == "letter":
+        from linda.skills.applications import intent
+        m.t = "/letter " + (intent.ad_text(m.t) if target in ("", "pasted") or len(m.t) > 400 else target)
+        return False                                       # the letter command: letter, package, email card
+    if route in ("interview_prep", "applied"):
+        m.t = ("/prep " if route == "interview_prep" else "/applied ") + target
+        return False
+    if route == "deadlines":
+        m.t = "/deadlines"
+        return False
+    if route == "file":
+        from linda.channels.telegram import understand
+        return bool(understand.handle(m.agent, m.tg, m.t, m.where, m.here))
+    if route == "chat":
+        _free_text(m.agent, m.tg, m.t)
+        return True
+    if route == "client":
+        from linda.business import clients
+        return bool(clients.telegram_text(m.agent, m.tg, m.t))
+    m.tg.send(d.get("say") or "I'm not sure what you'd like me to do with this. Can you say it in a few words?")
     return True
 
 

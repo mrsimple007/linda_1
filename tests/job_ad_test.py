@@ -76,7 +76,7 @@ tg = TG()
 m = R.Msg.__new__(R.Msg)
 m.agent, m.tg, m.t, m.here, m.reply, m.where, m.handled_by = ag, tg, copied, None, "", "", None
 assert R.job_ad(m) is False and m.t.startswith("/letter ") and "FRESCI" in m.t           # handed on as /letter
-assert [n for _, n, _ in R.HANDLERS].index("job_ad") < [n for _, n, _ in R.HANDLERS].index("pointer")
+assert "job_ad" not in [n for _, n, _ in R.HANDLERS] and callable(R.job_ad)       # now the fallback when no AI
 m.t = AD
 I.AI = lambda agent, s, u: ""                                                            # (no AI in the test)
 assert R.job_ad(m) is True
