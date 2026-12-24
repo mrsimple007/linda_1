@@ -140,7 +140,8 @@ phd._llm = lambda agent, system, user, temp=0.1: ""
 r = M.build(ag, "x", letter_text=LETTER)
 assert "CV" in [l for l, _ in r["package"]["parts"]] and "Doctoral Candidate" in r["body"] and "FRESCI" in r["body"]
 # a tighter letter
-assert LT.LETTER_KINDS["PhD"][3] == (520, 620) and LT.LETTER_KINDS["Job"][3] == (330, 450)
-for rule in ("never repeat", "address", "doctoral network", "honest"):
+assert LT.LETTER_KINDS["PhD"][3] == (650, 800) and LT.LETTER_KINDS["Job"][3] == (330, 450)   # his choice: full length
+for rule in ("never repeat", "address", "doctoral network"):
     assert rule in LT.LETTER_SYS.lower(), rule
+assert "honest" not in LT.LETTER_SYS.lower() and "700 to 800" in LT.PHD_LENGTH
 print("all package tests passed")

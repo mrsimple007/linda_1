@@ -27,7 +27,9 @@ ACT = re.compile(r"\b(apply|register|sign up|enrol+|participate|save|keep|note|l
 DONE_PAST = re.compile(r"\b(did|done|finished|completed|applied|saved|qildim|topshirdim|сделал)\b", re.I)
 
 
-COPIED_SENDER = re.compile(r"^\s*>?\s*(?:(?:[A-ZА-ЯЁ]\.?\s?){1,3}|[\w' ]{1,30}assistant)\s*:\s*$", re.I)
+COPIED_SENDER = re.compile(r"^\s*>?\s*(?:(?:[A-ZА-ЯЁ]\.?\s?){1,3}|[\w' ]{1,30}assistant[\w' -]{0,30})"
+                           r"\s*(?:,\s*\[[^\]]{4,40}\])?\s*:\s*$", re.I)   # "M. A:", "> M. A, [24 Dec 2026 at 18:19]:"
+MEDIA_MARK = re.compile(r"^\s*(?:🖼|📎|🎥|🎤|📷|🎞)\ufe0f?\s*")   # Telegram's mark for a photo / file in a copy
 
 
 def _strip_copied_sender(t):
@@ -35,6 +37,8 @@ def _strip_copied_sender(t):
     lines = t.splitlines()
     while lines and (COPIED_SENDER.match(lines[0]) or not lines[0].strip()):
         lines.pop(0)
+    if lines:
+        lines[0] = MEDIA_MARK.sub("", lines[0])
     return "\n".join(lines).strip() or t
 
 

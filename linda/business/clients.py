@@ -897,10 +897,14 @@ NEW_CLIENT = re.compile(r"^\s*(new client|yangi (?:klient|mijoz)|новый кл
 UNDO_CLIENT = re.compile(r"^\s*(undo client|client undo|klientni bekor|отмени клиента)\s*$", re.I)
 
 
+JOB_AD = re.compile(r"\b(offer description|job description|where to apply|requirements|eligibility|education level|"
+                    r"research field|qualifications|application deadline|apply by|vacancy|doctoral candidate)\b", re.I)
+
+
 def looks_like_client(text):
     """Pasted client details: several lines with an email or an Uzbek phone, plus a birth date or a full name."""
-    if text.lstrip().startswith("/"):
-        return False
+    if text.lstrip().startswith("/") or re.search(r"(?m)^\W{0,3}/[a-z]+\b", text) or JOB_AD.search(text):
+        return False                      # a command, or a job ad pasted (with its contact email), is not a client
     if PROTON.search(text) or PASSPORT.search(text):
         return True                       # a client's Proton mailbox or passport: always client data, even one line
     lines = [l for l in text.splitlines() if l.strip()]

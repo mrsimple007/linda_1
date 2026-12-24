@@ -150,4 +150,14 @@ assert routed == [] and "couldn't hear" in sent[0]
 R.on_telegram_voice(Agent(), tg, "fid", 3600)
 assert "min long" in sent[-1]                                                    # too long: not transcribed
 R.on_telegram_text = real_on_text
+
+# a copied Telegram message ("> M. A, [date]:" and a media mark) is the command it contains, never a client
+COPIED = ("> M. A, [24 Dec 2026 at 18:19:47]:\n🖼 /letter phd\n\nOffer Description\nFRESCI is seeking a Doctoral "
+          "Candidate.\nWhere to apply\nE-mail\ninfo@fre-sci.com\nRequirements\nResearch Field\nComputer science\n"
+          "Education Level\nMaster Degree or equivalent\nEligibility criteria\n")
+assert R._strip_copied_sender(COPIED).startswith("/letter phd"), R._strip_copied_sender(COPIED)[:40]
+assert R._strip_copied_sender("MrSimple's Assistant - Linda, [24 Dec 2026 at 21:38:31]:\nhello") == "hello"
+from linda.business import clients as CL  # noqa: E402
+assert not CL.looks_like_client(COPIED) and not CL.looks_like_client(COPIED.split("\n", 1)[1])
+assert CL.looks_like_client("Aziz Karimov\naziz@example.com\n12.03.1999")                   # a real client still is
 print("all router tests passed")

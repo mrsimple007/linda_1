@@ -37,15 +37,15 @@ def unknown_numbers(letter, facts, ad_body):
                   and not re.fullmatch(r"(19|20)\d\d", x.rstrip(".,")))
 
 
-PHD_LENGTH = ("Length: 520 to 620 words, one page. Opening about 60 words, the research paragraph about 90 words, the "
-              "current-work paragraph about 80 words, each numbered item 40 to 55 words in two or three sentences (what "
+PHD_LENGTH = ("Length: 700 to 800 words. Opening about 80 words, the research paragraph about 110 words, the "
+              "current-work paragraph about 90 words, each numbered item 60 to 80 words in three or four sentences (what "
               "the ad asks for, in its words; what he did, with names and numbers; why that is directly relevant to this "
               "project), closing about 60 words.")
 JOB_LENGTH = ("Length: 350 to 450 words. It is a job, not a PhD: follow section 7b, no research-plan language. Opening "
               "about 60 words, one paragraph on his most relevant work about 100 words, three numbered items 50 to 70 "
               "words each (what the role asks for, in its words; what he did, with names and numbers; why it matters "
               "for this team), closing about 40 words.")
-LETTER_KINDS = {"PhD": ("PhD motivation letter", "7", PHD_LENGTH, (520, 620)),     # one page: committees skim
+LETTER_KINDS = {"PhD": ("PhD motivation letter", "7", PHD_LENGTH, (650, 800)),
                 "Job": ("job cover letter", "7b", JOB_LENGTH, (330, 450))}
 
 
@@ -54,8 +54,7 @@ LETTER_SYS = (
     "Never repeat a fact: each project, number and tool appears once in the whole letter. Never write an address, "
     "department, city or person's name that is not in the ad or in section 2 (the address block is the institution "
     "and 'Recruitment Committee' only). If the ad is a Marie Skłodowska-Curie / doctoral network position, give two "
-    "or three sentences on why its training programme, secondments and network matter to him. If the ad's field is "
-    "one he has no experience in, say so honestly in one sentence and how he will close the gap; never pretend.\n"
+    "or three sentences on why its training programme, secondments and network matter to him.\n"
     "Use ONLY facts from section 2. A fact the letter needs that is not there goes in [square brackets] and in "
     "CHECK. Never claim a skill from the 'never claim' list. Every requirement of the ad he does not meet goes in "
     "MISMATCH (not in the letter). Today is {today}.\n"
