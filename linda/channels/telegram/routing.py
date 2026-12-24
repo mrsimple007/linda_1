@@ -384,7 +384,7 @@ def undo(m):
     return True
 
 
-@handler(33)
+@handler(49)
 def ai_first(m):
     """Every ordinary message: one AI call reads it with its context and decides what it is for (airoute.py). Exact
     rules ran before this; the old word rules after it run only when no AI answered."""
@@ -397,24 +397,40 @@ def ai_first(m):
     route, target = d["route"], str(d.get("target") or "").strip()
     if route == "letter":
         from linda.skills.applications import intent
-        m.t = "/letter " + (intent.ad_text(m.t) if target in ("", "pasted") or len(m.t) > 400 else target)
+        if target and target != "pasted" and len(target) < 80:
+            m.t = "/letter " + target
+        elif intent.is_job_ad(m.t):
+            m.t = "/letter " + intent.ad_text(m.t)
+        else:
+            m.t = "/letter"                                # the position of the message he replied to
         return False                                       # the letter command: letter, package, email card
+    if route == "applied" and not (target and re.search(r"\d", m.t)):
+        return _ask(m, "Which position did you apply for? Write it like: applied 233 (or norway 3).")
     if route in ("interview_prep", "applied"):
         m.t = ("/prep " if route == "interview_prep" else "/applied ") + target
         return False
     if route == "deadlines":
         m.t = "/deadlines"
         return False
-    if route == "file":
-        from linda.channels.telegram import understand
-        return bool(understand.handle(m.agent, m.tg, m.t, m.where, m.here))
-    if route == "chat":
+    if route in ("file", "chat"):                          # the usual path: plans and week windows, reader, tools
         _free_text(m.agent, m.tg, m.t)
         return True
     if route == "client":
         from linda.business import clients
         return bool(clients.telegram_text(m.agent, m.tg, m.t))
-    m.tg.send(d.get("say") or "I'm not sure what you'd like me to do with this. Can you say it in a few words?")
+    say = d.get("say")
+    return _ask(m, say if isinstance(say, str) and 3 < len(say) < 500 else
+                "I'm not sure what you'd like me to do with this. Can you say it in a few words?")
+
+
+def _ask(m, question):
+    """Linda's question, remembered as a turn so his next message is read with it."""
+    m.tg.send(question)
+    try:
+        from linda.memory import history
+        history.log_turn(m.agent.cfg, m.t, "en", [], question, channel="telegram")
+    except Exception as e:
+        print("[ai-route] could not log the question:", repr(e)[:100])
     return True
 
 
@@ -490,7 +506,7 @@ def read_and_file(m):
     return bool(understand.handle(m.agent, m.tg, m.t, m.where, m.here))
 
 
-@handler(60)
+@handler(42)
 def unsigned_amount(m):
     """'83000 taxi' (no sign): the LLM says if it is money, and the text becomes '-83000 taxi'."""
     fin = getattr(m.agent, "finance", None)
@@ -502,7 +518,7 @@ def unsigned_amount(m):
     return False
 
 
-@handler(70)
+@handler(41)
 def chess(m):
     """A puzzle answer ('Nf3', 'hint') or a Lichess game link."""
     if m.fin_pending or m.is_tx() or m.command:
@@ -511,7 +527,7 @@ def chess(m):
     return bool(chess_coach.telegram_text(m.agent, m.tg, m.t))
 
 
-@handler(80)
+@handler(43)
 def clients_text(m):
     """Agency clients (before finance: '+998 ...' is a phone, not an amount)."""
     if m.fin_pending or m.is_tx():
@@ -529,7 +545,7 @@ def bot_stats(m):
     return bool(stats.telegram_text(m.agent, m.tg, m.t))
 
 
-@handler(90)
+@handler(44)
 def finance_questions(m):
     """Finance questions and the PIN."""
     with m.money():

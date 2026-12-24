@@ -81,11 +81,14 @@ from linda.business import clients  # noqa: E402
 understand.handle = lambda agent, tg, text, where="", here=None, hints="": calls.append(("file", text)) or True
 R._free_text = lambda agent, tg, text: calls.append(("chat", text)) or True
 clients.telegram_text = lambda agent, tg, text: calls.append(("client", text)) or True
-for route, text in (("file", "Renew the gym membership tomorrow"), ("chat", "what's the weather in Tashkent"),
-                    ("client", "Aziz Karimov\naziz@example.com\n12.03.1999")):
+for route, text, via in (("file", "Renew the gym membership tomorrow", "chat"),     # file and chat: _free_text
+                         ("chat", "My week was long and the gym plan is unclear", "chat"),
+                         ("client", "Aziz Karimov\naziz@example.com\n12.03.1999", "client")):
     A.AI = ai({"route": route})
     m = msg(text)
-    assert R.ai_first(m) is True and calls[-1] == (route, text), (route, calls[-1:])
+    assert R.ai_first(m) is True and calls[-1] == (via, text), (route, calls[-1:])
+seen.clear()
+assert R.ai_first(msg("what's the weather in Tashkent?")) is False and not seen        # a plain question: no router
 A.AI = ai({"route": "ask", "say": "Do you want the letter for row 233, or interview prep?"})
 m = msg("233 pls")
 assert R.ai_first(m) is True and "row 233" in m.tg.out[-1]
@@ -106,7 +109,83 @@ names = [n for _, n, _ in R.HANDLERS]
 assert "job_ad" not in names
 for exact in ("lesson_signal", "pointer", "project_file_reply", "lesson_edit_reply", "finance_answer", "undo"):
     assert names.index(exact) < names.index("ai_first"), exact
-for old in ("document_fix", "applications", "project_plan", "read_and_file", "clients_text", "free_text"):
+for old in ("read_and_file", "free_text"):
     assert names.index("ai_first") < names.index(old), old
 
+
+# ---- 7. fixes from the review
+# I1: secrets never reach the chat or the log
+from linda import util  # noqa: E402
+FAKE = "bot1234567890:AAH-fake_token_value_1234567890abc"
+assert "AAH-fake" not in util.redact(f"HTTPSConnectionPool: Max retries exceeded with url: /{FAKE}/sendDocument")
+assert util.redact("key=SECRET123&x=1 Bearer abc.def") .count("SECRET123") == 0
+import io  # noqa: E402
+buf = io.StringIO()
+w = util.RedactingStream(buf)
+w.write(f"[telegram] failed: {FAKE}\n")
+assert "AAH-fake" not in buf.getvalue() and "[telegram] failed" in buf.getvalue()
+# I1 / I2: a job's start message failing never locks the jobs; a failure shows no exception text
+from linda.skills import phd  # noqa: E402
+
+
+class BadTG:
+    def __init__(self):
+        self.said = []
+
+    def send_styled(self, title, sections=(), footer="", icon="", intro=""):
+        if "Writing" in intro:
+            raise ConnectionError("Max retries exceeded with url: /" + FAKE + "/sendMessage")
+        self.said.append(intro)
+
+
+import time as _t  # noqa: E402
+t = BadTG()
+phd._background(t, "Motivation letter", lambda: (_ for _ in ()).throw(ConnectionError("url /" + FAKE + "/sendDocument")))
+for _ in range(60):
+    if phd._busy.acquire(blocking=False):
+        phd._busy.release()
+        break
+    _t.sleep(0.05)
+else:
+    raise AssertionError("the job lock leaked")
+assert t.said and all("AAH-fake" not in x and "sendDocument" not in x for x in t.said), t.said
+# I3: the exact / stateful flows run before the AI
+names = [n for _, n, _ in R.HANDLERS]
+for exact in ("document_fix", "applications", "project_plan", "chess", "unsigned_amount", "clients_text",
+              "finance_questions"):
+    assert names.index(exact) < names.index("ai_first"), exact
+for after in ("read_and_file", "bot_stats", "free_text"):
+    assert names.index("ai_first") < names.index(after), after
+# I4: 'file' goes the same way as before (with the plans / week hints): through _free_text
+calls.clear()
+A.AI = ai({"route": "file"})
+m = msg("Plans: gym, read 20 pages")
+assert R.ai_first(m) is True and calls[-1] == ("chat", "Plans: gym, read 20 pages")      # _free_text (fake) got it
+# I5: Linda's question is remembered for his next message
+logged = []
+from linda.memory import history  # noqa: E402
+history.log_turn = lambda cfg, text, lang, tools, reply, channel="": logged.append((text, reply, channel))
+A.AI = ai({"route": "ask", "say": "Letter for row 233, or interview prep?"})
+R.ai_first(msg("233 pls"))
+assert logged and logged[-1] == ("233 pls", "Letter for row 233, or interview prep?", "telegram")
+A.AI = ai({"route": "ask", "say": {"bad": 1}})
+assert R.ai_first(msg("hmm")) is True                                                # a non-string question: no crash
+# I7: 'applied' never marks a row the AI guessed
+A.AI = ai({"route": "applied", "target": ""})
+m = msg("I applied for the visa")
+assert R.ai_first(m) is True and not m.t.startswith("/applied") and "which" in m.tg.out[-1].lower()
+A.AI = ai({"route": "applied", "target": "norway 3"})
+m = msg("applied to norway 3 today")
+assert R.ai_first(m) is False and m.t == "/applied norway 3"
+# I8: greetings and one-line questions skip the router; the router call is short
+seen.clear()
+A.AI = ai({"route": "chat"})
+R.ai_first(msg("salom"))
+assert not seen                                                                       # no AI call for a greeting
+assert A.TIMEOUT <= 10
+# M12: a pending confirmation is answered exactly, never routed
+ag.pending_actions = [("delete", {})]
+seen.clear()
+assert R.ai_first(msg("confirm delete")) is False and not seen
+ag.pending_actions = []
 print("all airoute tests passed")

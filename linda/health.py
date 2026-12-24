@@ -18,7 +18,8 @@ def record(agent, where, err):
     except ValueError:
         items = []
     items.insert(0, {"at": f"{datetime.datetime.now():%Y-%m-%d %H:%M}", "where": str(where)[:40],
-                     "error": (repr(err) if isinstance(err, BaseException) else str(err))[:300]})
+                     "error": __import__("linda.util", fromlist=["redact"]).redact(
+                         repr(err) if isinstance(err, BaseException) else str(err))[:300]})   # /status shows it
     try:
         store.set(KEY, json.dumps(items[:KEEP], ensure_ascii=False))
     except Exception as e:

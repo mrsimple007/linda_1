@@ -40,3 +40,29 @@ def parse_date(value):
         return datetime.date(y, mo, d)
     except ValueError:
         return None
+
+# ---------------------------------------------------------------- secrets never in a message or the log
+import re as _re
+
+_SECRET = _re.compile(r"bot\d{6,}:[A-Za-z0-9_-]{20,}|(?:(?<=[?&\s])|^)(?:key|token|access_token|api_key|password)=[^&\s]+|"
+                      r"Bearer\s+[A-Za-z0-9._-]+|sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|gsk_[A-Za-z0-9]{20,}", _re.I)
+
+
+def redact(text) -> str:
+    """The text with bot tokens, API keys, bearer tokens and key=... query values replaced by <redacted>."""
+    return _SECRET.sub("<redacted>", str(text))
+
+
+class RedactingStream:
+    """stdout / stderr wrapper: what the bot prints to its log never contains a token or a key."""
+    def __init__(self, stream):
+        self._s = stream
+
+    def write(self, text):
+        return self._s.write(redact(text))
+
+    def flush(self):
+        return self._s.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._s, name)

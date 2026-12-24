@@ -471,4 +471,15 @@ for _ in range(50):
         break
     _time.sleep(0.05)
 assert len(t2.said) == 2 and "went wrong" in t2.said[-1].lower(), t2.said
+
+# a pasted ad finds its open sheet row (title words + its deadline or university); unclear: none
+import datetime as _dt  # noqa: E402
+ROWS = [{"title": "Doctoral Candidate (PhD Student) — MSCA Employment Contract", "tab": "Sheet1", "row": 233,
+         "date": _dt.date(2026, 12, 31), "uni": "Spain"},
+        {"title": "PhD Candidate in Reliability Science for AI-Enabled Systems", "tab": "Sheet1", "row": 117,
+         "date": _dt.date(2027, 1, 10), "uni": "NTNU"}]
+FR = ("FRESCI is seeking a Doctoral Candidate (PhD student) for a Marie Curie network. 36-month MSCA employment "
+      "contract. Deadline 31 December 2026. " + "x " * 250)
+assert phd.row_for_ad({}, FR, ROWS) == ("Sheet1", 233)
+assert phd.row_for_ad({}, "A doctoral candidate position somewhere. " + "y " * 300, ROWS) is None
 print("all phd tests passed")

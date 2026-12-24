@@ -30,9 +30,17 @@ SYSTEM = (
     'Return ONLY JSON {"route": "<one route>", "target": "<or empty>", "say": "<only for ask>"}.')
 
 
+TIMEOUT = 8                            # seconds per model: a busy model never holds a message for minutes
+
+
 def exempt(m) -> bool:
-    """Messages that must be handled exactly, never routed by an AI."""
-    return bool(m.command or m.fin_pending or m.is_tx() or SHORT_ANSWER.match(m.t or ""))
+    """Messages that must be handled exactly (or need no router), never routed by an AI."""
+    if m.command or m.fin_pending or m.is_tx() or SHORT_ANSWER.match(m.t or ""):
+        return True
+    if getattr(m.agent, "pending_actions", None):          # a confirmation is waiting: his words are the answer
+        return True
+    from linda.channels.telegram import understand
+    return not m.reply and understand.direct(m.t, m.here)  # a greeting or a one-line question: straight to chat
 
 
 def _turns(agent, n=3):
@@ -57,7 +65,7 @@ def decide(m):
             raw = AI(m.agent, SYSTEM, user)
         else:
             from linda.channels.telegram.common import llm_text
-            raw = llm_text(m.agent, SYSTEM, user, temp=0, task="router",
+            raw = llm_text(m.agent, SYSTEM, user, temp=0, task="router", timeout=TIMEOUT,
                            accept=lambda t: (json_obj(t) or {}).get("route") in ROUTES, json=True)
     except Exception as e:
         print("[ai-route] failed:", repr(e)[:120])

@@ -193,6 +193,8 @@ def _safe_index(docs):
 
 
 def main(argv=None):
+    from linda.util import RedactingStream                 # the log never holds the bot token or an API key
+    sys.stdout, sys.stderr = RedactingStream(sys.stdout), RedactingStream(sys.stderr)
     ap = argparse.ArgumentParser(description="Linda: Telegram bot only")
     ap.add_argument("command", nargs="?", default="run", choices=["run", "install", "uninstall", "status", "logs"])
     ap.add_argument("--awake", action="store_true", help="install: keep the Mac from idle-sleeping")

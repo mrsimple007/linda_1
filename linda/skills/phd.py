@@ -339,12 +339,41 @@ def find_row(rows, what):
     return None
 
 
+def row_for_ad(cfg, text, rows=None):
+    """The (tab, row) of the open position a pasted ad is about: most of the row title's words (4+, at least 60%)
+    in the ad, plus its deadline date or its university in the ad. One clear match only, else None."""
+    low = text.lower()
+    have = set(re.findall(r"\w+", low))
+    try:
+        items = rows if rows is not None else deadlines(cfg, n=300)
+    except Exception as e:
+        print("[phd] row for ad:", repr(e)[:120])
+        return None
+    best, score, tie = None, 0.0, False
+    for x in items:
+        words = {w for w in re.findall(r"\w+", x["title"].lower()) if len(w) > 3}
+        if len(words) < 2:
+            continue
+        s = len(words & have) / len(words)
+        d = x.get("date")
+        sure = bool(d and (f"{d.day} {d:%B}".lower() in low or f"{d:%d.%m.%Y}" in low or str(d) in low)) or any(
+            w in have for w in re.findall(r"\w+", str(x.get("uni") or "").lower()) if len(w) > 3)
+        if s >= 0.6 and (sure or s == 1.0):
+            if s > score:
+                best, score, tie = (x["tab"], x["row"]), s, False
+            elif s == score:
+                tie = True
+    return None if tie else best
+
+
 def letter_row(cfg, what):
     """The (tab, row) a '/norway letter …' argument is about, or None (pasted ad text, or not in the sheet)."""
     w = what.strip()
     ref = parse_ref(cfg, w)
     if ref:
         return ref
+    if len(w) > 400:                                      # a pasted ad: the open row whose title it matches
+        return row_for_ad(cfg, w)
     if len(w) <= 400 and re.search(r"\d{5,7}|[0-9a-f-]{36}", w):
         try:
             for tab in tabs(cfg).values():
@@ -831,24 +860,29 @@ def _background(tg, title, job):
 
     from linda.channels.telegram.telegram import restore, snapshot, topic
     where = snapshot()                                    # written privately: the letter comes there and to PhD
-    tg.send_styled(title, icon="⏳", intro=STARTED.get(title, "Working on it… I'll send it here when it's ready."))
+    try:                                                  # a failed notice never leaves the job lock held
+        tg.send_styled(title, icon="⏳", intro=STARTED.get(title, "Working on it… I'll send it here when it's ready."))
+    except Exception as e:
+        from linda.util import redact
+        print("[phd] start notice:", redact(repr(e))[:150])
 
     def work():
         try:
             with restore(where), topic(tg, "phd"):        # a new thread: where to send has to be set again here
                 job()
         except Exception as e:
-            print("[phd]", repr(e)[:300])
+            from linda.util import redact
+            print("[phd]", redact(repr(e))[:300])
             if isinstance(e, InputProblem):               # about what was typed: one short line, private
                 from linda.channels.telegram.telegram import only
                 with restore(where), only("private"):
                     tg.send_styled(title, icon="✍️", intro=str(e))
                 return
-            print(f"[phd] {title} failed:", repr(e)[:300])
+            print(f"[phd] {title} failed:", redact(repr(e))[:300])
             try:
                 with restore(where):
-                    tg.send_styled(title, icon="⚠️", intro=f"Something went wrong: {str(e)[:150] or type(e).__name__}. "
-                                                         "Try again in a few minutes.")
+                    tg.send_styled(title, icon="⚠️", intro=f"Something went wrong ({type(e).__name__}). "
+                                                         "Try again in a few minutes.")   # never the error text
             except Exception:
                 pass
             from linda import health
