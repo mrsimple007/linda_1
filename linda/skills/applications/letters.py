@@ -306,20 +306,21 @@ def offer_email(agent, tg, what, letter=None, ref=None, force=False, letter_text
     from linda.skills.applications import mailer
     r = mailer.build(agent, what, letter, letter_text=letter_text)
     pkg = r.get("package")
+    sheet = _phd.sheet_line(agent.cfg, ref)
     if pkg:
         tg.send_file(str(pkg["path"]), caption=f"📦 Application package · {pkg['pages']} pages · "
-                                               f"{_phd._short(r['title'], 60)}")
+                                               f"{_phd._short(r['title'], 60)}\n{sheet}")
     if not email or (not force and not (r["by_email"] and r["to"])):
         print(f"[phd] no email application for {r['title'][:60]} (by_email={r['by_email']}, to={r['to'][:1]})")
         if pkg:
             tg.send_buttons("📦 <b>Application package</b> · " + esc(_phd._short(r["title"], 80)) + "\n"
-                            + "\n".join(esc(x) for x in r["checklist"])
+                            + esc(sheet) + "\n" + "\n".join(esc(x) for x in r["checklist"])
                             + (f"\n🔗 Apply: {esc(r['link'])}" if r.get("link") else ""), [], here=True)
         return False
     pid = mailer.save_pending(agent.store, r, ref)
     head = (f"📦 <b>Application package ready</b> · {esc(_phd._short(r['title'], 80))}\n"
             + "\n".join(esc(x) for x in r["checklist"]) + "\n") if pkg else ""
-    lines = [head + f"📧 <b>Application email</b> · {esc(_phd._short(r['title'], 80))}",
+    lines = [head + f"📧 <b>Application email</b> · {esc(_phd._short(r['title'], 80))}", esc(sheet),
              f"To: {esc(r['to'][0]) if r['to'] else '<b>no address in the ad</b> (Save as draft and add it in Gmail)'}",
              f"Subject: {esc(r['subject'])}", f"<blockquote>{esc(r['body'])}</blockquote>",
              "📎 " + esc(", ".join(r["attached"]))]
@@ -476,6 +477,37 @@ def send_short(agent, tg, request, what=""):
     return _phd._background(tg, "Short text", job)
 
 
+GAPS_SYS = (
+    "Compare a job / PhD ad with the applicant's facts. List ONLY the ad's HARD requirements (must, required, "
+    "essential, mandatory: a language, a degree field, years of experience, a licence, a specific skill named as "
+    "required) that his facts clearly do NOT show. Ignore what is desirable, preferred, an advantage or a plus, and "
+    "anything his facts show or come close to (a related degree counts). At most 3, each under 12 words. When "
+    'nothing hard is missing, an empty list. Return ONLY JSON {"gaps": ["..."]}.')
+GAPS_AI = None                         # tests set a fake: GAPS_AI(agent, system, user) -> text
+
+
+def requirement_gaps(agent, what):
+    """The ad's hard requirements his facts do not show ([] when none, or the ad / the AI cannot be read: then the
+    letter is just written, as before)."""
+    from linda.business.finance import json_obj
+    try:
+        title, employer, text, ref, link, deadline, info = resolve(agent.cfg, _ai_what(agent, what))
+        user = f"FACTS:\n{_phd.context(agent.cfg, '2')[:6000]}\n\nAD ({title}):\n{text[:7000]}"
+        if GAPS_AI is not None:
+            raw = GAPS_AI(agent, GAPS_SYS, user)
+        else:
+            from linda.channels.telegram.common import llm_text
+            raw = llm_text(agent, GAPS_SYS, user, temp=0, task="scoring", timeout=30, json=True,
+                           accept=lambda t: isinstance((json_obj(t) or {}).get("gaps"), list))
+        gaps = (json_obj(raw or "") or {}).get("gaps") or []
+        return [str(g).strip()[:120] for g in gaps if str(g).strip()][:3]
+    except _phd.InputProblem:
+        raise                                         # about what he typed: he is told, as before
+    except Exception as e:
+        print("[phd] requirement check skipped:", repr(e)[:120])
+        return []
+
+
 def _ai_what(agent, what):
     """What /letter or /prep got: kept when the patterns read it (a row, a link, a pasted ad), else the AI's row."""
     w = what.strip()
@@ -498,7 +530,7 @@ def write_letter(agent, what):
     raw, model = _phd._strong(agent, LETTER_SYS.format(what=what_, ctx=ctx, length=length, example=example(cfg, kind),
                                                   today=f"{datetime.date.today():%d %B %Y}"),
                f"{position}\n\nFULL AD:\n{text[:9000]}", temp=0.4)
-    models = {model}
+    models, steps = {model}, [f"draft {model}"]
     sec = _sections(raw)
     letter = tidy(sec.get("LETTER", ""))
     if len(letter.split()) < (300 if kind == "PhD" else 180):
@@ -507,6 +539,7 @@ def write_letter(agent, what):
                                                   hits=", ".join(style_hits(letter)) or "none"),
                          f"{position}\n\nAD (excerpt):\n{text[:5000]}\n\nDRAFT LETTER:\n{letter}", temp=0.2)
     models.add(model)
+    steps.append(f"edit {model}")
     edited = _sections(raw)
     better = tidy(edited.get("LETTER", ""))
     if len(better.split()) >= 0.9 * len(letter.split()):  # the editor answered with a whole letter
@@ -516,6 +549,7 @@ def write_letter(agent, what):
         raw, model = _phd._strong(agent, EXPAND_SYS.format(what=what_, lo=lo, hi=hi, ctx=ctx, n=len(letter.split())),
                              f"{position}\n\nAD (excerpt):\n{text[:5000]}\n\nLETTER:\n{letter}", temp=0.3)
         models.add(model)
+        steps.append(f"lengthen {model}")
         longer = tidy(_sections(raw).get("LETTER", ""))
         if len(longer.split()) > len(letter.split()):
             letter = longer
@@ -531,8 +565,10 @@ def write_letter(agent, what):
     check += [f"Removed by the fact check (not in your facts): {x}" for x in removed]
     raw, model = _phd._strong(agent, VERIFY_SYS.format(facts=_phd.context(cfg, "2")), letter, temp=0)
     models.add(model)
+    steps.append(f"fact check {model}")
     check += [f"Not in your facts, rewrite or confirm: \"{x}\"" for x in _bullets(_sections(raw).get("UNSUPPORTED"))]
     check += [f"Risky claim, confirm it is true: \"{x}\"" for x in risky(letter)]
+    print("[phd] letter written by:", ", ".join(steps))
     if "fallback" in models:
         check.insert(0, "Written while the main AI model was busy, by a weaker one: read it extra carefully")
     words = len(letter.split())

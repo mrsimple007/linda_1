@@ -870,7 +870,7 @@ def fit_note(info):
 def letter_caption(r, today=None):
     """Caption under the .docx (plain text, Telegram links the URL): what, where, fit, deadline, where to apply."""
     what = "Cover letter" if r.get("kind") == "Job" else "Motivation letter"
-    lines = [f"✍️ {what} · {r['words']} words", f"💼 {_short(r['title'])}"]
+    lines = [f"✍️ {what} · {r['words']} words", f"💼 {_short(r['title'])}"] + ([r["sheet"]] if r.get("sheet") else [])
     if r.get("uni"):
         lines.append(f"🏢 {r['uni']}")
     note = fit_note(r.get("info"))
@@ -980,6 +980,67 @@ def _when_line(d):
     return f"{d.day} {d:%b} ({when(d)})" if d else "no deadline stated"
 
 
+def start_letter(agent, tg, what, check=True):
+    """The letter job: first the ad's hard requirements against his facts (a gap: he decides, nothing written yet),
+    then the letter (.docx), the package (one PDF) and the email card, each saying which sheet row it is."""
+    print("[phd] writing a letter for", what[:80])
+
+    def job():
+        row = letter_row(agent.cfg, _ai_what(agent, what))
+        label = sheet_line(agent.cfg, row)
+        if check:
+            gaps = requirement_gaps(agent, what)
+            if gaps:
+                return ask_gaps(agent, tg, what, gaps, label)
+        r = write_letter(agent, what)
+        r["sheet"] = label
+        remember_letter(getattr(agent, "store", None), row)
+        tg.send_file(str(r["path"]), caption=letter_caption(r))   # only the .docx: the checks go to the log
+        print("[phd] letter checks:", "; ".join(r["mismatch"] + r["check"])[:1500])
+        from linda.skills import inbox
+        try:                                          # the package (one PDF + checklist), and the email card
+            offer_email(agent, tg, what, r["path"], row, letter_text=r.get("letter"), email=inbox.configured())
+        except Exception as e:
+            print("[phd] package / email offer:", repr(e)[:150])
+    return _background(tg, "Motivation letter", job)
+
+
+def sheet_line(cfg, row):
+    """'📋 Sheet: row 115' / '📋 Sheet: Norway row 3' / '📋 Not in the sheet yet'."""
+    return f"📋 Sheet: {ref_label(cfg, row)}" if row else "📋 Not in the sheet yet"
+
+
+def ask_gaps(agent, tg, what, gaps, label):
+    """The ad requires what his facts do not show: Write anyway / Skip (the letter waits for the tap)."""
+    import hashlib
+    from linda.channels.telegram.telegram import esc
+    lid = hashlib.sha1(f"{what}{time.time()}".encode()).hexdigest()[:10]
+    agent.store.set(f"letter:wait:{lid}", what)
+    print(f"[phd] letter waits: the ad requires {gaps}")
+    tg.send_buttons("⚠️ <b>Before I write it</b> · " + esc(label.replace("📋 ", "")) + "\nThe ad requires what your "
+                    "facts don't show:\n" + "\n".join(f"• {esc(g)}" for g in gaps) + "\n\nWrite the letter anyway?",
+                    [[("✍️ Write anyway", f"lw:y:{lid}"), ("⏭ Skip", f"lw:n:{lid}")]], here=True)
+
+
+def letter_button(agent, tg, data, chat_id, message_id):
+    """lw:y:<id> writes the letter (no second check); lw:n:<id> skips it."""
+    try:
+        _, pick, lid = data.split(":", 2)
+    except ValueError:
+        return ""
+    what = agent.store.get(f"letter:wait:{lid}") if getattr(agent, "store", None) else None
+    if not what:
+        tg.edit_message(chat_id, message_id, "Already answered.")
+        return "Done before"
+    agent.store.set(f"letter:wait:{lid}", "")
+    if pick != "y":
+        tg.edit_message(chat_id, message_id, "⏭ Skipped: no letter for this one.")
+        return "Skipped"
+    tg.edit_message(chat_id, message_id, "✍️ Writing it anyway…")
+    start_letter(agent, tg, what, check=False)
+    return "Writing"
+
+
 def _command(agent, tg, rest, region="norway"):
     from linda.channels.telegram.telegram import esc
     words = rest.split()
@@ -1030,20 +1091,7 @@ def _command(agent, tg, rest, region="norway"):
             what = target_from_reply(agent.cfg, replied_to()) or ""
         if not what:
             return tg.send_styled("Motivation letter", icon="✍️", intro=esc(HELP))
-        print("[phd] writing a letter for", what[:80])
-
-        def job():
-            r = write_letter(agent, what)
-            row = letter_row(agent.cfg, _ai_what(agent, what))
-            remember_letter(getattr(agent, "store", None), row)
-            tg.send_file(str(r["path"]), caption=letter_caption(r))   # only the .docx: the checks go to the log
-            print("[phd] letter checks:", "; ".join(r["mismatch"] + r["check"])[:1500])
-            from linda.skills import inbox
-            try:                                          # the package (one PDF + checklist), and the email card
-                offer_email(agent, tg, what, r["path"], row, letter_text=r.get("letter"), email=inbox.configured())
-            except Exception as e:
-                print("[phd] package / email offer:", repr(e)[:150])
-        return _background(tg, "Motivation letter", job)
+        return start_letter(agent, tg, what)
     if sub == "email":                                    # /email norway 3: an application email as a Gmail draft
         what = rest[len(words[0]):].strip()
         if not what:

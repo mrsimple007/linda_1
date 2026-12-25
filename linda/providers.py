@@ -143,7 +143,7 @@ def _plain_calls(m):
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 # free OpenRouter models good enough for letters (the list changes: config.yaml `openrouter_models` overrides it;
 # https://openrouter.ai/api/v1/models lists the ids ending in ':free')
-OPENROUTER_MODELS = ["z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-31b-it:free"]
+OPENROUTER_MODELS = ["z-ai/glm-5.3:free", "prime-intellect/intellect-4:free", "google/gemma-4-31b-it:free"]
 
 
 def openrouter_from_env(cfg, environ=None):
