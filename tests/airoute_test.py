@@ -65,7 +65,7 @@ m = msg("Lets prep for 1 MSCA 233", DEADLINES)
 assert R.ai_first(m) is False and m.t == "/letter 233", m.t                         # handed on to the command
 system, user = seen[-1]
 assert "row 233" in user and "Lets prep for 1 MSCA 233" in user                      # it saw the card he replied to
-for route in ("letter", "write", "interview_prep", "applied", "deadlines", "file", "chat", "client", "ask"):
+for route in ("letter", "write", "week", "interview_prep", "applied", "deadlines", "file", "chat", "client", "ask"):
     assert route in system, route
 # ---- 2. a pasted ad with a wish: the ad goes to the letter
 AD = ("> M. A, [24 Dec 2026 at 18:19:47]:\n🖼 /letter phd\n\nOffer Description\nFRESCI is seeking a Doctoral Candidate.\n"
@@ -105,6 +105,9 @@ A.AI = ai({"route": "write", "target": ""})                                     
 L.target_from_reply = lambda cfg, text, rows=None: "norway 3"
 m = msg("Answer: why do you want this job? 100 words", "✍️ Cover letter\nLLM-operatør (Norway row 3)")
 assert R.ai_first(m) is True and shorts[-1][1] == "norway 3", shorts
+A.AI = ai({"route": "week"})
+m = msg("Weekly plan\nhow far am I and what is left")
+assert R.ai_first(m) is False and m.t == "/week", m.t
 # ---- 4. exact rules never reach the AI
 seen.clear()
 A.AI = ai({"route": "file"})

@@ -180,6 +180,18 @@ def reached(g):
     return bool(g.get("target")) and (g.get("have") or 0) >= g["target"]
 
 
+def _close_reached(agent, st):
+    """Goals whose daily parts reached the target are closed. -> their titles."""
+    from linda.tools.tasks import finish_task
+    out = []
+    for gid, g in st.items():
+        if g["open"] and reached(g):
+            finish_task(agent, int(gid), note="weekly goal reached")
+            g["open"] = False
+            out.append(g["title"])
+    return out
+
+
 def on_done(agent, title):
     """After a task is closed: recount; the line for its goal, and reached goals closed. -> [lines] ([] when it is
     not part of a goal, or it is itself a goal being closed here)."""
@@ -190,16 +202,13 @@ def on_done(agent, title):
         st = recount(agent)
         if not st:
             return []
-        from linda.tools.tasks import _norm, finish_task
+        from linda.tools.tasks import _norm
         key, lines = _norm(title), []
         for gid, g in st.items():
             if not any(_norm(t) == key for _, t in g["parts"]):
                 continue
             lines.append(f"📈 Week: {g['title']} · {progress_text(g, bar=False)}")
-            if g["open"] and reached(g):
-                finish_task(agent, int(gid), note="weekly goal reached")
-                g["open"] = False
-                lines.append(f"🎉 Weekly goal reached: {g['title']}")
+        lines += [f"🎉 Weekly goal reached: {t}" for t in _close_reached(agent, st)]
         if lines:
             _, sunday = _week()
             agent.store.set(f"wg:week:{sunday}", json.dumps(st, ensure_ascii=False))
@@ -228,3 +237,70 @@ def week_lines(agent, sunday):
         p = progress_text(g, bar=False)
         out.append(f"{mark} {esc(g['title'][:70])}" + (f" · {esc(p)}" if p else ""))
     return out
+
+
+def card(agent, today=None):
+    """/week and 'weekly plan progress?': (title, sections, intro) from a fresh count (the last one when no AI
+    answers). Goals reached by now are closed here too."""
+    import html
+    today = today or datetime.date.today()
+    monday, sunday = _week(today)
+    if getattr(_LOCAL, "busy", False):
+        st = state(agent, today)
+    else:
+        _LOCAL.busy = True
+        try:
+            st = recount(agent, today) or state(agent, today)
+            closed = _close_reached(agent, st) if st else []
+            if closed:
+                agent.store.set(f"wg:week:{sunday}", json.dumps(st, ensure_ascii=False))
+        finally:
+            _LOCAL.busy = False
+    goals, parts = _rows(agent, monday, sunday)
+    left = (sunday - today).days
+    title = f"Weekly plan · {monday.day}–{sunday.day} {sunday:%b}"
+    if not goals:
+        return title, [], ("No weekly plan this week. Send one (\"Weekly plan: …\") and I'll track it day by day.")
+    esc = html.escape
+    done_n = sum(1 for gid, _, s in goals if s != "open" or not (st.get(str(gid)) or {"open": True})["open"])
+    lines_open, lines_done = [], []
+    for gid, t, s in goals:
+        g = st.get(str(gid))
+        is_done = s != "open" or (g is not None and not g["open"])
+        p = progress_text(g) if g else ""
+        if is_done:
+            lines_done.append(f"✅ {esc(t)}" + (f" · <i>{esc(progress_text(g, bar=False))}</i>" if g and g.get('target')
+                                                else ""))
+        else:
+            lines_open.append(f"• {esc(t)}" + (f"\n   <code>{esc(p)}</code>" if p else "\n   <i>not started</i>"))
+    tasks_done = [t for i, _, t in parts if i.startswith("T")]
+    sections = [("🎯 Still to do", lines_open)] if lines_open else []
+    if lines_done:
+        sections.append(("Done", lines_done))
+    if tasks_done:
+        sections.append((f"✅ {len(tasks_done)} tasks finished this week", [f"• {esc(t[:70])}" for t in tasks_done[-5:]]
+                         + ([f"<i>…and {len(tasks_done) - 5} more</i>"] if len(tasks_done) > 5 else [])))
+    intro = (f"<b>{done_n} of {len(goals)}</b> weekly goals done · "
+             + ("last day" if left == 0 else f"{left} day{'s' if left != 1 else ''} left"))
+    return title, sections, intro
+
+
+def send_card(agent, tg):
+    title, sections, intro = card(agent)
+    from linda.channels.telegram.telegram import Html
+    return tg.send_styled(title, sections, icon="🎯", intro=Html(intro))
+
+
+def tool(agent, a, text):
+    """The chat brain's weekly_progress tool: in Telegram the card (nothing else written); by voice, one sentence."""
+    brain = getattr(agent, "brain", None)
+    tg = getattr(agent, "tg", None) if (getattr(agent, "in_telegram", False) or getattr(brain, "extra_rules", "")) else None
+    if tg:
+        send_card(agent, tg)
+        agent.card_sent = True
+        return agent.say("The weekly plan card was sent. Do not write anything else.")
+    title, sections, intro = card(agent)
+    import re
+    plain = re.sub(r"<[^>]+>", "", intro)
+    todo = [re.sub(r"<[^>]+>", "", x).replace("\n", " ") for h, xs in sections if h.startswith("🎯") for x in xs]
+    return agent.say(plain + (". Still to do: " + "; ".join(todo) if todo else ""))

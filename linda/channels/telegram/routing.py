@@ -430,6 +430,9 @@ def ai_first(m):
     if route == "deadlines":
         m.t = "/deadlines"
         return False
+    if route == "week":
+        m.t = "/week"
+        return False
     if route in ("file", "chat"):                          # the usual path: plans and week windows, reader, tools
         _free_text(m.agent, m.tg, m.t)
         return True

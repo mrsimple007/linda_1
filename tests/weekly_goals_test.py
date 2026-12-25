@@ -122,4 +122,36 @@ lid = next(i for i, _, t in parts if "tickets 4, 5" in t)
 W.AI = fake(PARTS[:5] + [{"task": lid, "goal": tickets, "items": [4, 5, 6, 7, 8]}])
 st = W.recount(ag, TODAY)
 assert st[str(tickets)]["have"] == 12, st[str(tickets)]                     # 4-8 and 15-21
+# ---- 8. the card ('weekly plan progress?', /week): goals with bars, done ones, tasks finished; reached ones close
+closed.clear()
+W.AI = fake(PARTS[:5] + [{"task": lid, "goal": tickets, "items": [4, 5, 6, 7, 8]}])
+title, sections, intro = W.card(ag, TODAY)
+heads = dict(sections)
+assert title.startswith("Weekly plan · ") and "of 3</b> weekly goals done" in intro, (title, intro)
+todo = "\n".join(heads["🎯 Still to do"])
+assert "Vojdenie 3 hours driving" in todo and "80 of 180 min" in todo and "12 of 16 tickets" in todo, todo
+assert "worked on it 1 time" in todo
+assert any(h.startswith("✅ ") and "tasks finished this week" in h for h in heads), heads.keys()
+assert not closed                                                          # nothing reached: nothing closed
+
+
+class TG:
+    def __init__(self):
+        self.out = []
+
+    def send_styled(self, title, sections=(), footer="", icon="", intro=""):
+        self.out.append((title, sections, intro))
+
+
+ag.tg, ag.in_telegram, ag.card_sent, said = TG(), True, False, []
+ag.say = lambda x: said.append(x)
+W.tool(ag, {}, "weekly plan progress?")
+assert ag.tg.out and ag.card_sent and "Do not write anything else" in said[-1]
+empty = Ag()
+empty.store = Store(str(tmp / "none.db"))
+t, secs, intro = W.card(empty, TODAY)
+assert secs == [] and "No weekly plan this week" in intro
+from linda.tools.registry import SPEC  # noqa: E402
+from linda import providers  # noqa: E402
+assert "weekly_progress" in SPEC and "weekly_progress" in providers.CORE
 print("all weekly goals tests passed")

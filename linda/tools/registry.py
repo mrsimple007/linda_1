@@ -155,6 +155,9 @@ TABLE = [
  {"action": (S, "on, off, brightness, warm, cold, color or list"),
   "device": (S, "device name or room as the user said it; empty = all lights"),
   "value": (S, "brightness 1-100, or the colour name")}, ["action"], {}),
+("weekly_progress", "His WEEKLY PLAN: each weekly goal and how far it is (minutes, tickets, sessions done from the "
+ "daily tasks and the project logs), what is done this week. Use it for ANY question about the week's plan, "
+ "progress or goals ('weekly plan progress?', 'how is my week?'). It sends the card itself.", {}, [], {}),
 ("bot_stats", "Answer ANY question about the user's own Telegram bots (Simple Quizzer, Simple Slides): new users, "
  "active users, files/quizzes/presentations made, payments, groups, per day/month/year, comparisons. Runs a read-only "
  "SQL query on the bots' database. Pass the question in full.",

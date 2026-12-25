@@ -10,7 +10,7 @@ import re
 
 AI = None                              # tests set a fake: AI(agent, system, user) -> text
 SHORT_ANSWER = re.compile(r"^\s*(undo\b.*|yes|no|ok|okay|ha|xa|yo'?q|да|нет|ок|stop|cancel)\s*[.!]?\s*$", re.I)
-ROUTES = ("letter", "write", "interview_prep", "applied", "deadlines", "file", "chat", "client", "ask")
+ROUTES = ("letter", "write", "week", "interview_prep", "applied", "deadlines", "file", "chat", "client", "ask")
 SYSTEM = (
     "You route the owner's message to what Linda (his personal Telegram assistant) should do. Read the WHOLE "
     "message, the message of Linda's he is replying to, and his last turns; decide what he wants. Routes:\n"
@@ -25,6 +25,8 @@ SYSTEM = (
     "- interview_prep: prepare for an INTERVIEW (only when he says interview / suhbat / собеседование). target = row.\n"
     "- applied: he says he already applied. target = row.\n"
     "- deadlines: he asks what deadlines / positions are next.\n"
+    "- week: he asks how his WEEKLY PLAN / week / weekly goals are going ('weekly plan progress?', 'how is my "
+    "week?', 'haftalik reja?', 'как неделя?').\n"
     "- file: save what the message holds: tasks, plans for tomorrow, progress done, ideas, notes, project plans, "
     "songs, expenses he describes in words.\n"
     "- chat: a question, small talk, or a request another tool answers (weather, news, stats, his data, reminders).\n"

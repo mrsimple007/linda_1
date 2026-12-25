@@ -9,6 +9,7 @@ CORE = {"task_add", "task_done", "timer", "plan", "stats", "practice_log", "song
         "time", "battery", "volume", "music", "mac", "open_app", "chess", "quiz", "remember",
         "calendar_agenda", "calendar_add", "log_driving", "telegram_send", "save_reference", "read_reference", "finance_report", "query_data",
         "client_add", "client_update", "client_info", "client_list", "client_undo", "bot_stats", "smart_home",
+        "weekly_progress",
         "song_status", "song_suggest", "chess_coach"}
 _T = {"string": "string", "integer": "integer", "boolean": "boolean"}
 
@@ -41,6 +42,7 @@ EXTRA = [
     (r"quiz|\btest\b|квиз|тест", {"quiz", "log_driving"}),
     (r"\bplan\b|practi[cs]e|stats|progress|how am i|план|занят|mashq|reja", {"plan", "stats"}),
     (r"calendar|meeting|event|календар|встреч|uchrashuv", {"calendar_add", "calendar_agenda"}),
+    (r"\bweek|hafta|недел", {"weekly_progress"}),
     (r"\bgoal|\bidea|цель|идея|maqsad", {"complete_goal", "remove_note"}),
     (r"\btime\b|battery|время|батаре|soat|batareya", {"time", "battery"}),
     (r"remove|delete|forget|erase|удал|забудь|o'?chir", {"remove_note", "complete_goal", "delete_birthday"}),

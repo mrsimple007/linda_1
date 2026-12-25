@@ -12,7 +12,7 @@ TG_WORDS = re.compile(r"telegram|\bsend\b|отправ|пришли|yubor|jo'?na
 PLAN_WORDS = re.compile(r"\bplans?\b|\btasks?\b|\bto-?do\b|планы?\b|задач|rejalar|vazifa", re.I)
 # /admin: every command, by area (all of them work when typed; the "/" menu shows only MENU)
 GROUPS = [
-    ("📋 Every day", [("today", "news, today's tasks and birthdays"), ("tasks", "your open tasks"),
+    ("📋 Every day", [("today", "news, today's tasks and birthdays"), ("tasks", "your open tasks"), ("week", "your weekly plan: each goal and how far"),
                       ("done exam", "mark a task done"), ("plans gym; read 20 pages", "today's plans as tasks"),
                       ("reminders", "deadlines coming up and overdue"), ("notes", "everything I remember"),
                       ("news", "latest headlines"), ("birthdays", "all saved birthdays")]),

@@ -235,6 +235,7 @@ SPECIAL = {
     "chess_coach": lambda ag, a, t: __import__("linda.skills.chess_coach", fromlist=["tool"]).tool(ag, a, t),
     "finance_report": _finance_report,
     "bot_stats": lambda ag, a, t: _bot_stats().bot_stats(ag, a, t),
+    "weekly_progress": lambda ag, a, t: __import__("linda.skills.weekly_goals", fromlist=["tool"]).tool(ag, a, t),
     "smart_home": lambda ag, a, t: __import__("linda.skills.smart_home", fromlist=["tool"]).tool(ag, a, t),
     "client_add": lambda ag, a, t: _clients().client_add(ag, a, t),
     "client_update": lambda ag, a, t: _clients().client_update(ag, a, t),

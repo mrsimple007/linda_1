@@ -308,7 +308,7 @@ def _notes_command(agent, tg, rest):
 DIRECT = {"idea": "idea", "goal": "goal", "profile": "profile", "task": "task", "journal": "journal", "note": "note"}
 
 
-CMD_TOPIC = {"norway": "phd", "phd": "phd", "germany": "phd", "letter": "phd", "applied": "phd", "deadlines": "phd", "result": "phd", "prep": "phd", "email": "phd", "docs": "phd", "tasks": "tasks", "done": "tasks", "plan": "tasks",
+CMD_TOPIC = {"norway": "phd", "phd": "phd", "germany": "phd", "letter": "phd", "applied": "phd", "deadlines": "phd", "result": "phd", "prep": "phd", "email": "phd", "docs": "phd", "tasks": "tasks", "week": "tasks", "weekly": "tasks", "done": "tasks", "plan": "tasks",
              "plans": "tasks", "task": "tasks", "reminders": "tasks", "today": "tasks",
              "birthdays": "tasks", "review": "general", "goal": "goals", "goals": "goals", "idea": "ideas", "ideas": "ideas",
              "projects": "projects", "note": "notes",
@@ -394,6 +394,9 @@ def _command_in_topic(agent, tg, cmd, rest):
         return lessons.command(agent, tg, rest)
     if cmd == "tasks":
         return _tasks(agent, tg)
+    if cmd in ("week", "weekly"):                         # the weekly plan: each goal and how far
+        from linda.skills import weekly_goals
+        return weekly_goals.send_card(agent, tg)
     if cmd == "birthdays":
         with muted(agent):
             return run_birthday_list(agent, {"telegram": True}, "send")
