@@ -176,7 +176,7 @@ def _done_tool():
 
 def _complete_tasks(agent, titles, original):
     """Close tasks with Linda's own tool, then re-read the list. -> HTML lines for the reply card."""
-    agent.done_files = {}
+    agent.done_files, agent.done_week = {}, {}
     tool = _done_tool()
     if not tool:
         return ["⚠️ I can't find the 'task done' tool in tools.py, so nothing was changed."]
@@ -195,13 +195,13 @@ def _complete_tasks(agent, titles, original):
 def done_files(agent, title, attr="done_files"):
     """'\n   📁 data/tasks.md · data/projects/linda.md' for a task closed (or added) in this message ('' if unknown)."""
     files = (getattr(agent, attr, None) or {}).get(tools._norm(title))
-    if not files:
+    if not files:                                         # (the week's progress may still follow)
         done = getattr(agent, attr, None) or {}
         key = next((k for k in done if k.startswith(tools._norm(title)[:40])), None)   # title was trimmed on save
         files = done.get(key) if key else None
-    if not files:
-        return ""
-    return "\n   📁 " + " · ".join(f"<code>{esc(reference.rel(agent, p))}</code>" for p in files)
+    week = (getattr(agent, "done_week", None) or {}).get(tools._norm(title)) if attr == "done_files" else None
+    out = ("\n   📁 " + " · ".join(f"<code>{esc(reference.rel(agent, p))}</code>" for p in files)) if files else ""
+    return out + "".join(f"\n   {esc(x)}" for x in week or [])
 
 
 def _save_items(agent, tg, items, original):

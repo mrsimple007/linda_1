@@ -354,6 +354,13 @@ def finish_task(agent, tid=None, words="", project="", note=""):
     files = [sync_tasks_md(agent), _log_done(agent, project, title, note) if project else None]
     # which md files this close touched, so the Telegram reply can show them (read by briefing.done_files)
     agent.done_files = {**(getattr(agent, "done_files", None) or {}), _norm(title): [f for f in files if f]}
+    try:                                                # a daily part of a weekly goal: the week's progress
+        from linda.skills import weekly_goals
+        week = weekly_goals.on_done(agent, title)
+        if week:
+            agent.done_week = {**(getattr(agent, "done_week", None) or {}), _norm(title): week}
+    except Exception as e:
+        print("[weekly goals]", repr(e)[:120])
     agent.k("task_done", title=title)
 
 def _ids(v):
@@ -467,6 +474,11 @@ def task_groups(agent, today=None, rows=None):
     A deadline written in the title (with a time zone) is shown in local time in the group header."""
     today = today or datetime.date.today()
     tt = task_times(agent.cfg)
+    try:                                                 # weekly goals: their progress after the title
+        from linda.skills import weekly_goals
+        week = weekly_goals.state(agent, today)
+    except Exception:
+        week = {}
     groups = {}                                          # date or None -> {"lines": [], "time": None}
     for r in (rows if rows is not None else agent.store.open_tasks()):
         title, dl, has_time = split_deadline(r[1], agent.cfg)
@@ -479,7 +491,8 @@ def task_groups(agent, today=None, rows=None):
         key = None if (due is None or due <= today) else due
         g = groups.setdefault(key, {"lines": [], "time": None})
         at = tt.get(_norm(r[1]), "")
-        extra = [f"⚠️ overdue since {due:%d.%m}" if due and due < today else "", at]
+        extra = [f"⚠️ overdue since {due:%d.%m}" if due and due < today else "", at,
+                 weekly_goals.progress_text(week[str(r[0])]) if str(r[0]) in week else ""]
         g["lines"].append((title, " · ".join(x for x in extra if x)))
         if has_time:
             g["time"] = dl if g["time"] is None else min(g["time"], dl)

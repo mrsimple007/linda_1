@@ -63,7 +63,7 @@ def handle(agent, tg, text, where="", here=None, hints=""):
         _week_due(plan, text, hints)
     held, before = [], [r[1] for r in agent.store.open_tasks()]
     brain.tool_log, agent.card_sent = [], False
-    agent.done_files, agent.added_files = {}, {}
+    agent.done_files, agent.added_files, agent.done_week = {}, {}, {}
     from linda.channels.telegram.news import muted
     if items:
         with muted(agent, text):

@@ -1,0 +1,107 @@
+"""Weekly goals add up their daily parts (linda/skills/weekly_goals.py): minutes summed, numbered items (tickets)
+counted once, a goal without a number counts sessions, a reached goal closes itself, unrelated tasks never count;
+shown under 'Closed', in /tasks and in the Sunday report. Offline, fake AI, a real Store. Run: python tests/weekly_goals_test.py"""
+import datetime
+import json
+import pathlib
+import sys
+import tempfile
+import time
+
+ROOT = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "main.py").exists())
+sys.path.insert(0, str(ROOT))
+from linda.store import Store  # noqa: E402
+from linda.skills import weekly_goals as W  # noqa: E402
+from linda.tools import tasks as T  # noqa: E402
+
+tmp = pathlib.Path(tempfile.mkdtemp())
+
+
+class Ag:
+    pass
+
+
+ag = Ag()
+ag.store, ag.cfg = Store(str(tmp / "l.db")), {"db_path": str(tmp / "l.db")}
+TODAY = datetime.date.today()
+monday, sunday = W._week(TODAY)
+
+
+def add(title, due=None, status="open", done_ts=None):
+    ag.store.db.execute("INSERT INTO tasks(title, due, priority, project, status, created, done_ts) VALUES "
+                        "(?,?,2,'',?,?,?)", (title, str(due) if due else None, status, time.time(), done_ts))
+    ag.store.db.commit()
+    return ag.store.db.execute("SELECT max(id) FROM tasks").fetchone()[0]
+
+
+now = time.time()
+drive = add("Vojdenie 3 hours driving", sunday)
+tickets = add("Learn 16 tickets for prava (Oson prava 4-21 tickets)", sunday)
+claude = add("Claude - finance skills check", sunday)
+d1 = add("Vojdenie - 40 mins", status="done", done_ts=now - 3600)
+d2 = add("Vojdenie - 40 mins.", status="done", done_ts=now - 1800)
+t1 = add("Tickets - 15, 16, 17, 18", status="done", done_ts=now - 1200)
+t2 = add("Tickets - 18, 19, 20, 21", status="done", done_ts=now - 600)          # 18 again: counted once
+c1 = add("Claude skills: tried the finance one", status="done", done_ts=now - 300)
+gym = add("Renew gym membership", status="done", done_ts=now - 200)            # not part of any goal
+old = add("Vojdenie - 40 mins", status="done", done_ts=time.mktime(monday.timetuple()) - 86400)   # last week
+seen = []
+
+
+def fake(parts):
+    def f(agent, system, user):
+        seen.append(user)
+        return json.dumps({"goals": [{"id": drive, "target": 180, "unit": "min", "range": None},
+                                     {"id": tickets, "target": 16, "unit": "tickets", "range": [4, 21]},
+                                     {"id": claude, "target": None, "unit": "", "range": None}],
+                           "parts": parts})
+    return f
+
+
+PARTS = [{"task": d1, "goal": drive, "amount": 40}, {"task": d2, "goal": drive, "amount": 40},
+         {"task": t1, "goal": tickets, "items": [15, 16, 17, 18]}, {"task": t2, "goal": tickets, "items": [18, 19, 20, 21]},
+         {"task": c1, "goal": claude, "amount": None}]
+# ---- 1. the count: minutes summed, tickets once each, sessions for the goal without a number
+W.AI = fake(PARTS[:5])
+st = W.recount(ag, TODAY)
+assert "Renew gym" in seen[-1] and f"{old}. " not in seen[-1]                     # last week's task not sent
+assert st[str(drive)]["have"] == 80 and W.progress_text(st[str(drive)], bar=False) == "80 of 180 min", st[str(drive)]
+assert st[str(tickets)]["items"] == [15, 16, 17, 18, 19, 20, 21] and st[str(tickets)]["have"] == 7
+assert W.progress_text(st[str(claude)]) == "worked on it 1 time"
+assert W.progress_text(st[str(drive)]).startswith("▓▓▓░░░ ")
+# ---- 2. closing a daily part: its line under 'Closed'; the goal not reached stays open
+closed = []
+T.finish_task = lambda agent, tid=None, words="", project="", note="": closed.append((tid, note))
+d3 = add("Vojdenie - 40 mins", status="done", done_ts=time.time())
+W.AI = fake(PARTS[:5] + [{"task": d3, "goal": drive, "amount": 40}])
+lines = W.on_done(ag, "Vojdenie - 40 mins")
+assert lines == ["📈 Week: Vojdenie 3 hours driving · 120 of 180 min"], lines
+assert not closed
+# ---- 3. the fourth drive... and a fifth: 200 of 180: the weekly goal closes itself and says so (once)
+d4 = add("Vojdenie - 60 mins", status="done", done_ts=time.time())
+W.AI = fake(PARTS[:5] + [{"task": d3, "goal": drive, "amount": 40}, {"task": d4, "goal": drive, "amount": 60}])
+lines = W.on_done(ag, "Vojdenie - 60 mins")
+assert "🎉 Weekly goal reached: Vojdenie 3 hours driving" in lines and closed == [(drive, "weekly goal reached")], lines
+# ---- 4. a task that is not part of a goal: no line; no goals this week: no AI call at all
+W.AI = fake(PARTS[:5])
+assert W.on_done(ag, "Renew gym membership") == []
+n = len(seen)
+ag2 = Ag()
+ag2.store, ag2.cfg = Store(str(tmp / "empty.db")), {}
+assert W.on_done(ag2, "Vojdenie - 40 mins") == [] and len(seen) == n
+# ---- 5. no AI answer: nothing counted, nothing broken, the last count kept
+W.AI = lambda agent, system, user: (_ for _ in ()).throw(RuntimeError("no model"))
+assert W.on_done(ag, "Vojdenie - 40 mins") == [] and W.state(ag, TODAY)
+# ---- 6. /tasks shows the progress after the goal; the Sunday report lists every goal
+W.AI = fake(PARTS[:5])
+W.recount(ag, TODAY)
+groups = dict(T.task_groups(ag, TODAY, [(drive, "Vojdenie 3 hours driving", str(sunday))]))
+line = [x for lines in groups.values() for x in lines][0]
+assert line[0] == "Vojdenie 3 hours driving" and "80 of 180 min" in line[1], line
+report = W.week_lines(ag, sunday)
+assert any("Learn 16 tickets" in x and "7 of 16 tickets" in x for x in report), report
+assert any("Claude - finance" in x and "worked on it 1 time" in x for x in report), report
+from linda.skills import weekly_report  # noqa: E402
+heads = [h for h, _ in weekly_report.sections(ag, monday, sunday)]
+assert "🎯 Weekly goals" in heads, heads
+print("all weekly goals tests passed")

@@ -46,6 +46,13 @@ def sections(agent, start, end):
     if t["overdue"]:
         lines += [f"• still open: {esc(x[:90])}" for x in t["overdue"][:4]]
     out = [("📊 How you did", lines)]
+    try:                                                  # the weekly plan's goals: reached / how far
+        from linda.skills import weekly_goals
+        wg = weekly_goals.week_lines(agent, end)
+        if wg:
+            out.append(("🎯 Weekly goals", wg))
+    except Exception as e:
+        print("[weekly report] weekly goals:", repr(e)[:100])
     acts = _audit(store, start, end)
     ideas, goals = [], []
     try:                                                  # what is in your files NOW (a save taken back is not counted)

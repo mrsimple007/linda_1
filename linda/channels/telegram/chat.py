@@ -107,7 +107,7 @@ def _converse(agent, tg, text, in_window):
         return False
     before = [r[1] for r in agent.store.open_tasks()]
     agent.card_sent = False                                 # set by tools that send their own card (bot stats, clients)
-    agent.done_files = {}                                   # filled by tools.finish_task
+    agent.done_files, agent.done_week = {}, {}              # filled by tools.finish_task
     agent.added_files = {}                                  # filled by tools.add_task_once
     brain.tool_log = []                                      # NEW
     try:
