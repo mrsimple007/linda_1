@@ -343,6 +343,8 @@ def plan(agent, text, llm, where="") -> dict | None:
             args = {k: v for k, v in args.items() if k in allowed and k != "telegram"}
         else:
             continue
+        if tool == "log_progress" and not str(args.get("text") or "").strip():
+            args["text"] = _fill_text(llm, text, args.get("date"), args.get("project"))   # the model left it out
         label = str(it.get("label") or "").strip()[:120] or _guess_label(tool, args)
         items.append({"tool": tool, "args": args, "label": label})
     if DONE_TAIL.search(text):                            # "<copied list>\n\ndone": the list is done
@@ -376,6 +378,24 @@ def _amount_in(entry, text) -> bool:
     """The planner's amount must be one the user actually wrote."""
     got = _values(re.sub(r"^\s*[+\-\u2212\u2013\u2014]\s*", "", entry))
     return bool(got) and next(iter(sorted(got, reverse=True))) in _values(text)
+
+
+FILL_SYS = ("From the user's message, write ONE short English sentence of the work he did on {day} (only that day's "
+            "part; 'X and Y had 45 mins each' -> 45 minutes for each day). Keep his words for names (vojdenie, "
+            "tickets 4-14). Return only the sentence.")
+
+
+def _fill_text(llm, message, day=None, project=None):
+    """log_progress without its text: one short call writes that day's sentence; no answer -> his own words."""
+    day = str(day or "today")
+    try:
+        out = " ".join(str(llm(FILL_SYS.format(day=day), f"PROJECT: {project or '-'}\nMESSAGE:\n{message[:1500]}")
+                           or "").split())
+        if 3 <= len(out.split()) <= 40:
+            return out.strip('"')
+    except Exception as e:
+        print("[digest] fill text:", repr(e)[:100])
+    return " ".join(message.split())[:200]
 
 
 def _guess_label(tool, args):

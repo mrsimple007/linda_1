@@ -239,4 +239,22 @@ G2 = "Hook payments to the finance sheet"
 digest.project_ideas(ag, "simple-slides-bot", [{"text": G2, "done": True}])
 digest.project_ideas(ag, "simple-quizzer-bot", [{"text": G2, "done": True}])
 assert len(ag.store.q("SELECT 1 FROM tasks WHERE title=? AND status='done'", (G2,))) == 2
+# a log_progress the reader left without its text: one short call writes that day's sentence (never an empty save)
+MSG = "23.12.2026 and 22.12.2026 also had 45 mins each vojdenie. Save it as well"
+NOTEXT = {"items": [{"tool": "log_progress", "args": {"date": "2026-12-23", "project": "drivers-licence-preparation",
+                                                      "no_matching_task": True}},
+                    {"tool": "log_progress", "args": {"date": "2026-12-22", "project": "drivers-licence-preparation",
+                                                      "no_matching_task": True}}]}
+
+
+def reader(s, u):
+    if "ONE short English sentence" in s:
+        return "45 minutes of driving practice (vojdenie)."
+    return json.dumps(NOTEXT)
+
+
+got = digest.plan(ag, MSG, reader)
+assert [it["args"]["text"] for it in got["items"]] == ["45 minutes of driving practice (vojdenie)."] * 2, got
+got = digest.plan(ag, MSG, lambda s, u: json.dumps(NOTEXT) if "ONE short" not in s else "")   # no answer: his words
+assert got["items"][0]["args"]["text"].startswith("23.12.2026 and 22.12.2026 also had 45 mins"), got
 print("all digest tests passed")

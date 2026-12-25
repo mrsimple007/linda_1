@@ -58,9 +58,9 @@ def fake(parts):
     return f
 
 
-PARTS = [{"task": d1, "goal": drive, "amount": 40}, {"task": d2, "goal": drive, "amount": 40},
-         {"task": t1, "goal": tickets, "items": [15, 16, 17, 18]}, {"task": t2, "goal": tickets, "items": [18, 19, 20, 21]},
-         {"task": c1, "goal": claude, "amount": None}]
+PARTS = [{"task": f"T{d1}", "goal": drive, "amount": 40}, {"task": f"T{d2}", "goal": drive, "amount": 40},
+         {"task": f"T{t1}", "goal": tickets, "items": [15, 16, 17, 18]}, {"task": f"T{t2}", "goal": tickets, "items": [18, 19, 20, 21]},
+         {"task": f"T{c1}", "goal": claude, "amount": None}]
 # ---- 1. the count: minutes summed, tickets once each, sessions for the goal without a number
 W.AI = fake(PARTS[:5])
 st = W.recount(ag, TODAY)
@@ -104,4 +104,22 @@ assert any("Claude - finance" in x and "worked on it 1 time" in x for x in repor
 from linda.skills import weekly_report  # noqa: E402
 heads = [h for h, _ in weekly_report.sections(ag, monday, sunday)]
 assert "🎯 Weekly goals" in heads, heads
+# ---- 7. this week's project log lines count too; the line a closed task wrote itself is not sent twice
+proj = tmp / "data" / "projects"
+proj.mkdir(parents=True)
+day1 = datetime.date.fromtimestamp(now - 3600)
+(proj / "drivers-licence-preparation.md").write_text(
+    "# Drivers: progress log\n\n"
+    f"- {monday - datetime.timedelta(days=3)} · Studied tickets 1, 2 and 3.\n"            # last week: not sent
+    f"- {monday} · Studied driver licence tickets 4, 5, 6, 7 and 8.\n"
+    f"- {day1} · Completed: Vojdenie - 40 mins\n", encoding="utf-8")                      # what task d1 wrote
+ag.data_dir = tmp / "data"
+goals, parts = W._rows(ag, monday, sunday)
+texts = [t for _, _, t in parts]
+assert any("tickets 4, 5, 6, 7 and 8" in t and "(drivers-licence-preparation)" in t for t in texts), texts
+assert not any("tickets 1, 2" in t for t in texts) and not any(t.startswith("Completed: Vojdenie") for t in texts)
+lid = next(i for i, _, t in parts if "tickets 4, 5" in t)
+W.AI = fake(PARTS[:5] + [{"task": lid, "goal": tickets, "items": [4, 5, 6, 7, 8]}])
+st = W.recount(ag, TODAY)
+assert st[str(tickets)]["have"] == 12, st[str(tickets)]                     # 4-8 and 15-21
 print("all weekly goals tests passed")

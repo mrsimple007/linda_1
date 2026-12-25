@@ -62,7 +62,7 @@ def _projects_named(agent, text):
 def _log_progress(agent, a, text):
     project, entry = str(a.get("project") or "General").strip(), str(a.get("text") or "").strip()
     if not entry:
-        return agent.k("error")
+        return agent.say("error: nothing to log: text (one sentence of the work done) is empty.")
     if not a.get("no_matching_task") and _can_retry(agent):
         try:
             done = _done_on(agent, [datetime.date.today()])
