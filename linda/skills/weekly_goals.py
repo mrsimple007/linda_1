@@ -47,24 +47,39 @@ def _rows(agent, monday, sunday):
     tasks closed since Monday ('T12') and this week's lines of his project logs ('L3'), without the log lines a
     closed task wrote itself ('Completed: <title>')."""
     start = time.mktime(monday.timetuple())
-    rows = agent.store.db.execute("SELECT id, title, due, status, done_ts FROM tasks").fetchall()
-    goals = [(i, t, st) for i, t, due, st, dts in rows if str(due or "")[:10] == str(sunday)
-             and (st == "open" or (dts and float(dts) >= start))]
+    try:
+        rows = agent.store.db.execute("SELECT id, title, due, status, done_ts, project FROM tasks").fetchall()
+    except Exception:                                      # an old database without the project column
+        rows = agent.store.db.execute("SELECT id, title, due, status, done_ts FROM tasks").fetchall()
+    goals = [(r[0], r[1], r[3]) for r in rows if str(r[2] or "")[:10] == str(sunday)
+             and (r[3] == "open" or (r[4] and float(r[4]) >= start))]
     gids = {g[0] for g in goals}
-    parts = [(f"T{i}", str(datetime.date.fromtimestamp(float(dts))), t) for i, t, due, st, dts in rows
+    rows = [r + (("",) if len(r) < 6 else ()) for r in rows]
+    parts = [(f"T{i}", str(datetime.date.fromtimestamp(float(dts))), t) for i, t, due, st, dts, _ in rows
              if st == "done" and dts and float(dts) >= start and i not in gids]
     own = {(d, f"completed: {t}".lower().rstrip(".! ")) for _, d, t in parts}
+    closed_in = {(str(datetime.date.fromtimestamp(float(dts))), _squash(pr)) for i, t, due, st, dts, pr in rows
+                 if st == "done" and dts and float(dts) >= start and pr}
     n = 0
-    for day, line, stem in _log_lines(agent, monday, sunday):
-        if (day, line.lower().rstrip(".! ")) in own:
+    for day, line, stem, marked in _log_lines(agent, monday, sunday):
+        if marked or (day, line.lower().rstrip(".! ")) in own or (
+                line.lower().startswith("completed") and (day, _squash(stem)) in closed_in):
             continue                                       # the line a closed task wrote: the task counts
         n += 1
         parts.append((f"L{n}", day, f"{line} ({stem})"))
     return goals, parts
 
 
+TASK_MARK = "\u200b"                    # = linda.tools.tasks.TASK_MARK
+
+
+def _squash(s):
+    import re
+    return re.sub(r"[^a-z0-9]+", "", str(s or "").lower())
+
+
 def _log_lines(agent, monday, sunday):
-    """[(day, text, project)] of this week's '- 2026-12-22 · Studied tickets 9-12' lines in data/projects/*.md."""
+    """[(day, text, project, written by closing a task)] of this week's '- 2026-12-22 · Studied tickets 9-12' lines in data/projects/*.md."""
     import pathlib
     import re
     d = getattr(agent, "data_dir", None)
@@ -75,7 +90,7 @@ def _log_lines(agent, monday, sunday):
     for p in sorted(folder.glob("*.md")):
         for m in re.finditer(r"^- (\d{4}-\d\d-\d\d) · (.+)$", p.read_text(encoding="utf-8", errors="ignore"), re.M):
             if str(monday) <= m[1] <= str(sunday):
-                out.append((m[1], m[2].strip()[:200], p.stem))
+                out.append((m[1], m[2].replace(TASK_MARK, "").strip()[:200], p.stem, TASK_MARK in m[2]))
     return out
 
 
@@ -293,13 +308,17 @@ def card(agent, today=None):
                                                 else ""))
         else:
             lines_open.append(f"• {esc(t)}" + (f"\n   <code>{esc(p)}</code>" if p else "\n   <i>not started</i>"))
-    tasks_done = [t for i, _, t in parts if i.startswith("T")]
+    by_day = {}
+    for i, d, t in parts:
+        if i.startswith("T") and t not in by_day.setdefault(d, []):   # the same task saved twice: once
+            by_day[d].append(t)
     sections = [("🎯 Still to do", lines_open)] if lines_open else []
     if lines_done:
         sections.append(("Done", lines_done))
-    if tasks_done:
-        sections.append((f"✅ {len(tasks_done)} tasks finished this week", [f"• {esc(t[:70])}" for t in tasks_done[-5:]]
-                         + ([f"<i>…and {len(tasks_done) - 5} more</i>"] if len(tasks_done) > 5 else [])))
+    for d in sorted(by_day):                               # what he finished, day by day
+        day = datetime.date.fromisoformat(d)
+        sections.append((f"✅ {day:%a} {day.day:02d}.{day.month:02d} · {len(by_day[d])} done",
+                         [f"• {esc(t[:80])}" for t in by_day[d]]))
     intro = (f"<b>{done_n} of {len(goals)}</b> weekly goals done · "
              + ("last day" if left == 0 else f"{left} day{'s' if left != 1 else ''} left"))
     return title, sections, intro

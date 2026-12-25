@@ -261,13 +261,16 @@ def _existing_project(agent, project):
 
 
 # tools.py: replace _strike_in_project with this
+TASK_MARK = "\u200b"        # invisible: a project-log line written by closing a task (weekly_goals skips it)
+
+
 def _log_done(agent, project, title, note=""):
     """Same line format as log_progress: '- date · what was achieved'. Never creates a project file."""
     p, _ = _existing_project(agent, project)
     if p is None:
         return None
     note = " ".join(str(note or "").split())[:300]
-    line = f"- {datetime.date.today()} · {note or 'Completed: ' + title}\n"
+    line = f"- {datetime.date.today()} · {note or 'Completed: ' + title}{TASK_MARK}\n"   # the task counts, not this
     if line not in p.read_text(encoding="utf-8", errors="ignore"):
         with p.open("a", encoding="utf-8") as f:
             f.write(line)

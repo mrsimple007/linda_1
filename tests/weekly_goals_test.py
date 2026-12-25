@@ -131,7 +131,9 @@ assert title.startswith("Weekly plan · ") and "of 3</b> weekly goals done" in i
 todo = "\n".join(heads["🎯 Still to do"])
 assert "Vojdenie 3 hours driving" in todo and "80 of 180 min" in todo and "12 of 16 tickets" in todo, todo
 assert "worked on it 1 time" in todo
-assert any(h.startswith("✅ ") and "tasks finished this week" in h for h in heads), heads.keys()
+day_heads = [h for h in heads if h.startswith("✅ ") and h.endswith(" done")]
+assert day_heads and all(h.split(" · ")[0][2:5] in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun") for h in day_heads), heads
+assert sum(len(heads[h]) for h in day_heads) == len({t for i, _, t in W._rows(ag, monday, sunday)[1] if i[0] == "T"})
 assert not closed                                                          # nothing reached: nothing closed
 
 
@@ -164,4 +166,17 @@ before = ag.store.get(f"wg:week:{sunday}")
 W.AI = lambda agent, system, user: json.dumps({"goals": [{"id": drive, "target": None}, {"id": tickets, "target": None},
                                                          {"id": claude, "target": None}], "parts": []})
 assert W.recount(ag, TODAY) == {} and ag.store.get(f"wg:week:{sunday}") == before
+# ---- 10. a closed task and the log line it wrote are ONE piece of work (the 250-of-180 double count)
+drv = tmp / "data" / "projects" / "drivers-licence-preparation.md"
+day = datetime.date.fromtimestamp(now - 3600)
+ag.store.db.execute("UPDATE tasks SET project='Drivers Licence Preparation' WHERE id IN (?, ?)", (d1, d2))
+ag.store.db.commit()
+drv.write_text(drv.read_text() + f"- {day} · Completed 40 minutes of driving practice. Steady progress.\n"
+               f"- {day} · A note a closed task wrote\u200b\n"
+               f"- {day} · 45 minutes of driving practice (vojdenie).\n", encoding="utf-8")
+texts = [t for _, _, t in W._rows(ag, monday, sunday)[1]]
+assert not any("Completed 40 minutes" in t for t in texts), texts                # its task (d1/d2) counts instead
+assert not any("A note a closed task wrote" in t for t in texts)                 # marked: never counted
+assert any(t.startswith("45 minutes of driving practice") for t in texts)        # logged work with no task: counted
+assert T.TASK_MARK == W.TASK_MARK
 print("all weekly goals tests passed")
