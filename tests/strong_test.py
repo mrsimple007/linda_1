@@ -100,4 +100,15 @@ time.sleep(1.2)
 assert len(runs) == 2, runs
 assert any("try again by myself" in s for s in sent) and any("still busy after a second try" in s for s in sent), sent
 assert not any("RuntimeError" in s or "Busy" in s for s in sent)
+# ---- 7. an OPENROUTER... key in .env becomes OpenRouter models by itself (none pasted into config.yaml)
+from linda import providers as PV  # noqa: E402
+cfg = {"providers": [{"name": "gemini-1", "key_env": "GEMINI_API_KEY", "base_url": "g", "model": "m"},
+                     {"name": "openrouter-1", "key_env": "OPENROUTER_API_KEY", "base_url": PV.OPENROUTER_URL,
+                      "model": "x:free"}]}
+env = {"OPENROUTER_7": "k", "OPENROUTER_API_KEY": "k", "OPENROUTER_EMPTY": " ", "GROQ_API_KEY": "k"}
+got = PV.openrouter_from_env(cfg, env)
+assert [g["key_env"] for g in got] == ["OPENROUTER_7"] * len(PV.OPENROUTER_MODELS), got   # the configured key: once
+assert [g["name"] for g in got] == ["openrouter-2", "openrouter-3", "openrouter-4"], got   # names never clash
+assert [g["model"] for g in got] == PV.OPENROUTER_MODELS and all(g["base_url"] == PV.OPENROUTER_URL for g in got)
+assert [g["model"] for g in PV.openrouter_from_env({"openrouter_models": ["a:free"]}, env)] == ["a:free", "a:free"]
 print("all strong model tests passed")

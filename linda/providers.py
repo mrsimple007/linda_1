@@ -140,6 +140,30 @@ def _plain_calls(m):
     return {**m, "tool_calls": [{k: v for k, v in c.items() if k != "extra_content"} for c in m["tool_calls"]]}
 
 
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+# free OpenRouter models good enough for letters (the list changes: config.yaml `openrouter_models` overrides it;
+# https://openrouter.ai/api/v1/models lists the ids ending in ':free')
+OPENROUTER_MODELS = ["z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-31b-it:free"]
+
+
+def openrouter_from_env(cfg, environ=None):
+    """Every OPENROUTER... key in the environment (.env) that config.yaml does not use already becomes providers
+    openrouter-1, -2, ... (one per model), after the configured ones. Nothing to paste into config.yaml."""
+    env = os.environ if environ is None else environ
+    used = {p.get("key_env") for p in cfg.get("providers", [])}
+    names = {p.get("name") for p in cfg.get("providers", [])}
+    models = cfg.get("openrouter_models") or OPENROUTER_MODELS
+    out, n = [], 0
+    for key in sorted(k for k in env if re.fullmatch(r"OPENROUTER\w*", k) and env[k].strip() and k not in used):
+        for model in models:
+            n += 1
+            while f"openrouter-{n}" in names:
+                n += 1
+            out.append({"name": f"openrouter-{n}", "base_url": OPENROUTER_URL, "key_env": key, "model": model})
+    return out
+
+
 def build_providers(cfg):
-    out = [Provider(p["name"], p["base_url"], p["key_env"], p["model"]) for p in cfg.get("providers", [])]
+    conf = list(cfg.get("providers", [])) + openrouter_from_env(cfg)
+    out = [Provider(p["name"], p["base_url"], p["key_env"], p["model"]) for p in conf]
     return [p for p in out if p.enabled]
