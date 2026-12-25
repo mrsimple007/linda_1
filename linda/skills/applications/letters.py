@@ -269,7 +269,7 @@ def write_prep(agent, what):
                      temp=0.3)
     prep = tidy(re.sub(r"[*#]+", "", raw or "")).strip()
     if len(prep.split()) < 250:
-        raise RuntimeError("the AI did not return a full prep sheet (the free models may be busy)")
+        raise _phd.Busy("the AI did not return a full prep sheet (the free models may be busy)")
     inst = _phd.short_uni(employer) if employer else "position"
     d = pathlib.Path(cfg.get("data_dir", "data")).expanduser() / "phd" / "letters"
     from docx import Document
@@ -462,7 +462,7 @@ def write_short(agent, request, what=""):
                           f"{position}WHAT HE ASKS FOR:\n{request[:1500]}", temp=0.4, patience=90)
     out = tidy(re.sub(r"[*#]+", "", raw or "")).strip()
     if len(out.split()) < 15:
-        raise RuntimeError("the AI did not return the text (the free models may be busy)")
+        raise _phd.Busy("the AI did not return the text (the free models may be busy)")
     return {"text": out, "title": title, "note": note}
 
 
@@ -502,7 +502,7 @@ def write_letter(agent, what):
     sec = _sections(raw)
     letter = tidy(sec.get("LETTER", ""))
     if len(letter.split()) < (300 if kind == "PhD" else 180):
-        raise RuntimeError("the AI did not return a full letter (the free models may be busy): try again in a minute")
+        raise _phd.Busy("the AI did not return a full letter (the free models may be busy)")
     raw, model = _phd._strong(agent, EDITOR_SYS.format(what=what_, lo=lo, hi=hi, ctx=ctx,
                                                   hits=", ".join(style_hits(letter)) or "none"),
                          f"{position}\n\nAD (excerpt):\n{text[:5000]}\n\nDRAFT LETTER:\n{letter}", temp=0.2)

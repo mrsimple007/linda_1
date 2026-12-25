@@ -105,9 +105,12 @@ class Provider:
         elif code in (400, 413):                         # this request was the problem, not the provider
             return
         elif code == 429 or "RateLimit" in repr(e) or "rate limit" in msg.lower():
-            m = re.search(r"try again in (?:(\d+)h)?(?:(\d+)m)?(\d+(?:\.\d+)?)s", msg)
+            m = re.search(r"(?:try again|retry) in (?:(\d+)h)?(?:(\d+)m)?(\d+(?:\.\d+)?)s", msg)
             asked = (int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + float(m.group(3))) if m else 0
-            daily = "per day" in msg or "TPD" in msg or "RPD" in msg
+            d = re.search(r"retryDelay'?\"?:\s*'?\"?(\d+)s", msg)        # Gemini: 'retryDelay': '41s'
+            asked = max(asked, float(d[1])) if d else asked
+            daily = ("per day" in msg or "TPD" in msg or "RPD" in msg or "PerDay" in msg
+                     or "per_day" in msg.lower())
             wait = max(asked, 900 if daily else 20)      # a used-up daily quota won't come back in seconds
         elif "Timeout" in repr(e) or "timed out" in msg.lower():
             wait = 120

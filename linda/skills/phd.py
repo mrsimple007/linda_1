@@ -572,30 +572,55 @@ def _llm(agent, system, user, temp=0.1):
     return llm_text(agent, system, user, temp=temp, task="scoring")
 
 
-def _strong(agent, system, user, temp=0.3, patience=240):
-    """Letters need the best model: wait (up to `patience` s) for the first provider instead of falling back to a
-    small one. -> (text, name of the model that wrote it)."""
-    provs = [p for p in (getattr(agent, "providers", None) or []) if p.enabled]
+class Busy(RuntimeError):
+    """Every free model is resting (rate limits): not his input, not a bug. The job is tried again later."""
+
+
+def strong_models(agent):
+    """The models good enough for a letter, in order: phd.letter_provider (comma-separated name patterns, default
+    'gemini-[0-9]*'), then any OpenRouter model. 'lite' models only when a pattern names them."""
     import fnmatch
-    want = settings(agent.cfg).get("letter_provider") or (provs[0].name if provs else "")
-    matching = [p for p in provs if fnmatch.fnmatch(p.name, want)]      # "gemini-*": the first ready one
-    best = next((p for p in matching if p.ready()), matching[0] if matching else None)
+    provs = [p for p in (getattr(agent, "providers", None) or []) if p.enabled]
+    pats = [x.strip() for x in str(settings(agent.cfg).get("letter_provider") or "gemini-[0-9]*").split(",")
+            if x.strip()] + ["openrouter-*"]
+    out = []
+    for pat in pats:
+        for p in provs:
+            if p not in out and fnmatch.fnmatch(p.name, pat) and ("lite" not in p.name or "lite" in pat):
+                out.append(p)
+    return out or provs[:1]
+
+
+def _strong(agent, system, user, temp=0.3, patience=240):
+    """Letters need a strong model. A key that is rate-limited or failing hands over to the next strong key at once
+    (gemini-1 -> 2 -> ... -> OpenRouter); it waits only when every one rests, up to `patience` s, then a weaker model
+    writes it. -> (text, name of the model that wrote it)."""
+    cands = strong_models(agent)
     end = time.time() + patience
-    while best is not None and time.time() < end:
-        if not best.ready():
-            time.sleep(min(max(best.cool_until - time.time(), 1), 30))
+    while cands and time.time() < end:
+        ready = [p for p in cands if p.ready()]
+        if not ready:
+            wake = min(p.cool_until for p in cands)
+            if wake >= end:                                # all rest past the patience: waiting won't help
+                break
+            time.sleep(min(max(wake - time.time(), 1), 30))
             continue
-        try:
-            r = best.chat([{"role": "system", "content": system}, {"role": "user", "content": user}], None,
-                          effort="medium", temp=temp, timeout=120, max_tokens=8000)
-            txt = (getattr(r, "content", "") or "").strip()
-            if txt:
-                return txt, best.name
-        except Exception as e:
-            best.cool(e)
-            print(f"[phd] {best.name}: {repr(e)[:120]}")
-            if getattr(e, "status_code", 0) == 429 and best.cool_until - time.time() > patience:
-                break                                     # daily quota gone: waiting won't help
+        for p in ready:
+            try:
+                r = p.chat([{"role": "system", "content": system}, {"role": "user", "content": user}], None,
+                           effort="medium", temp=temp, timeout=120, max_tokens=8000)
+                txt = (getattr(r, "content", "") or "").strip()
+                if txt:
+                    return txt, p.name
+                p.cool_until = time.time() + 20           # an empty answer: the next key
+            except Exception as e:
+                p.cool(e)
+                print(f"[phd] {p.name}: {repr(e)[:120]} -> next model")
+                from linda import llm_gateway
+                if llm_gateway._model_wide(e):            # the model itself is overloaded: its other keys too
+                    llm_gateway._rest_siblings(agent, p)
+                    break                                  # re-read who is ready
+    print(f"[phd] every strong model is resting ({', '.join(p.name for p in cands)}): a weaker one writes")
     return _llm(agent, system, user, temp), "fallback"
 
 
@@ -870,7 +895,16 @@ STARTED = {"Motivation letter": "Writing your letter and building the package (a
            "Short text": "Writing it (under a minute). I'll send it here."}
 
 
-def _background(tg, title, job):
+RETRY_S = 600
+
+
+def _with(where, fn):
+    from linda.channels.telegram.telegram import restore
+    with restore(where):
+        return fn()
+
+
+def _background(tg, title, job, retry=True):
     """A long job in its own thread. He always hears about it: when it starts, when another job is still running,
     and when it fails."""
     if not _busy.acquire(blocking=False):
@@ -899,10 +933,23 @@ def _background(tg, title, job):
                     tg.send_styled(title, icon="✍️", intro=str(e))
                 return
             print(f"[phd] {title} failed:", redact(repr(e))[:300])
+            if isinstance(e, Busy) and retry:             # rate limits pass: one more try by itself, later
+                try:
+                    with restore(where):
+                        tg.send_styled(title, icon="⏳", intro=f"All the free AI models are busy right now. I'll try "
+                                                             f"again by myself in {RETRY_S // 60} minutes.")
+                except Exception:
+                    pass
+                t = threading.Timer(RETRY_S, lambda: _with(where, lambda: _background(tg, title, job, retry=False)))
+                t.daemon = True
+                t.start()
+                return
             try:
                 with restore(where):
-                    tg.send_styled(title, icon="⚠️", intro=f"Something went wrong ({type(e).__name__}). "
-                                                         "Try again in a few minutes.")   # never the error text
+                    tg.send_styled(title, icon="⚠️", intro=(
+                        "The free AI models are still busy after a second try. Send it again later." if
+                        isinstance(e, Busy) else f"Something went wrong ({type(e).__name__}). Try again in a few "
+                                                 "minutes."))     # never the error text
             except Exception:
                 pass
             from linda import health
