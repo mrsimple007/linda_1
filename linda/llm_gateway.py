@@ -70,7 +70,7 @@ def _order(agent, task):
     return named + [p for p in provs if p not in named]
 
 
-def ask(agent, system, user, temp=0.2, task="general", timeout=30, accept=None, json=False):
+def ask(agent, system, user, temp=0.2, task="general", timeout=30, accept=None, json=False, max_tokens=None):
     """One AI call -> text ('' when every model failed). accept(text) -> bool: an answer it refuses (broken JSON)
     is not cached and the next model is asked."""
     key = hashlib.sha1(f"{task}|{temp}|{system}|{user}|{getattr(_local, 'forced', None)}".encode()).hexdigest() \
@@ -90,7 +90,7 @@ def ask(agent, system, user, temp=0.2, task="general", timeout=30, accept=None, 
         try:
             if not p.ready():
                 continue
-            r = _chat(p, msgs, temp, timeout, json)
+            r = _chat(p, msgs, temp, timeout, json, max_tokens)
             txt = (getattr(r, "content", "") or "").strip()
             if txt and accept is not None and not accept(txt):
                 _count(p.name, False)                      # it answered, but nothing usable: no rest, next model
@@ -116,16 +116,17 @@ def ask(agent, system, user, temp=0.2, task="general", timeout=30, accept=None, 
     return ""
 
 
-def _chat(p, msgs, temp, timeout, json):
+def _chat(p, msgs, temp, timeout, json, max_tokens=None):
     """JSON mode where the provider has it; a provider that rejects the format answers again without it (that is
-    not the provider failing)."""
+    not the provider failing). max_tokens: a longer answer than the usual 2500 (thinking models count toward it)."""
+    kw = {"max_tokens": max_tokens} if max_tokens else {}
     if not json:
-        return p.chat(msgs, None, temp=temp, timeout=timeout)
+        return p.chat(msgs, None, temp=temp, timeout=timeout, **kw)
     try:
-        return p.chat(msgs, None, temp=temp, timeout=timeout, response_format={"type": "json_object"})
+        return p.chat(msgs, None, temp=temp, timeout=timeout, response_format={"type": "json_object"}, **kw)
     except Exception as e:
         if getattr(e, "status_code", 0) == 400 or "response_format" in str(e) or "json" in str(e).lower():
-            return p.chat(msgs, None, temp=temp, timeout=timeout)
+            return p.chat(msgs, None, temp=temp, timeout=timeout, **kw)
         raise
 
 

@@ -154,4 +154,14 @@ assert secs == [] and "No weekly plan this week" in intro
 from linda.tools.registry import SPEC  # noqa: E402
 from linda import providers  # noqa: E402
 assert "weekly_progress" in SPEC and "weekly_progress" in providers.CORE
+# ---- 9. an answer with no target for a measured goal ('3 hours', '16 tickets') is refused; the last count is kept
+G3 = [(1, "Vojdenie 3 hours driving", "open"), (2, "Prep reels 4 for Uzbek Europe", "open"), (3, "Claude check", "open")]
+ok = {"goals": [{"id": 1, "target": 180}, {"id": 2, "target": None}, {"id": 3, "target": None}], "parts": []}
+assert W.usable(ok, G3)
+assert not W.usable({"goals": [{"id": 1, "target": None}, {"id": 2}, {"id": 3}], "parts": []}, G3)
+assert not W.usable({"goals": [{"id": 1, "target": 180}]}, G3)                       # a goal missing
+before = ag.store.get(f"wg:week:{sunday}")
+W.AI = lambda agent, system, user: json.dumps({"goals": [{"id": drive, "target": None}, {"id": tickets, "target": None},
+                                                         {"id": claude, "target": None}], "parts": []})
+assert W.recount(ag, TODAY) == {} and ag.store.get(f"wg:week:{sunday}") == before
 print("all weekly goals tests passed")

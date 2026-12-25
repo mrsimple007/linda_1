@@ -193,11 +193,12 @@ def _save_reference_direct(agent, tg, text):
 
 
 # ============================ LLM helper ========================================
-def llm_text(agent, system, user, temp=0.2, task="general", accept=None, json=False, timeout=30):
+def llm_text(agent, system, user, temp=0.2, task="general", accept=None, json=False, timeout=30, max_tokens=None):
     """One plain AI call through the gateway (linda/llm_gateway.py: the right free model for the task); the native
     Gemini client last. '' if everything fails."""
     from linda import llm_gateway
-    txt = llm_gateway.ask(agent, system, user, temp=temp, task=task, accept=accept, json=json, timeout=timeout)
+    txt = llm_gateway.ask(agent, system, user, temp=temp, task=task, accept=accept, json=json, timeout=timeout,
+                          max_tokens=max_tokens)
     if txt:
         return txt
     g = getattr(agent, "gemini", None)
