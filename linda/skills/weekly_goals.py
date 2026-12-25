@@ -205,7 +205,8 @@ def progress_text(g, bar=True):
     """'▓▓▓▓░░ 120 of 180 min', 'worked on it 2 times' (no number), '' (nothing yet, no number)."""
     t, have, unit = g.get("target"), g.get("have") or 0, g.get("unit") or ""
     if t:
-        cells = min(6, int(round(6 * have / t))) if t else 0
+        # rounded down: a full bar only when the goal is reached (170 of 180 showed full); some work shows one cell
+        cells = (6 if have >= t else max(1 if have > 0 else 0, min(5, int(6 * have / t)))) if t else 0
         return ((("▓" * cells + "░" * (6 - cells)) + " ") if bar else "") + f"{_fmt(have)} of {_fmt(t)} {unit}".strip()
     n = g.get("sessions") or 0
     return f"worked on it {n} time{'s' if n != 1 else ''}" if n else ""

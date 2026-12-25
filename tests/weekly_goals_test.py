@@ -68,7 +68,10 @@ assert "Renew gym" in seen[-1] and f"{old}. " not in seen[-1]                   
 assert st[str(drive)]["have"] == 80 and W.progress_text(st[str(drive)], bar=False) == "80 of 180 min", st[str(drive)]
 assert st[str(tickets)]["items"] == [15, 16, 17, 18, 19, 20, 21] and st[str(tickets)]["have"] == 7
 assert W.progress_text(st[str(claude)]) == "worked on it 1 time"
-assert W.progress_text(st[str(drive)]).startswith("▓▓▓░░░ ")
+assert W.progress_text(st[str(drive)]).startswith("▓▓░░░░ ")
+assert W.progress_text({"target": 180, "unit": "min", "have": 170}).startswith("▓▓▓▓▓░ ")
+assert W.progress_text({"target": 180, "unit": "min", "have": 180}).startswith("▓▓▓▓▓▓ ")
+assert W.progress_text({"target": 180, "unit": "min", "have": 5}).startswith("▓░░░░░ ")
 # ---- 2. closing a daily part: its line under 'Closed'; the goal not reached stays open
 closed = []
 T.finish_task = lambda agent, tid=None, words="", project="", note="": closed.append((tid, note))
@@ -133,7 +136,7 @@ assert "Vojdenie 3 hours driving" in todo and "80 of 180 min" in todo and "12 of
 assert "worked on it 1 time" in todo
 day_heads = [h for h in heads if h.startswith("✅ ") and h.endswith(" done")]
 assert day_heads and all(h.split(" · ")[0][2:5] in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun") for h in day_heads), heads
-assert sum(len(heads[h]) for h in day_heads) == len({t for i, _, t in W._rows(ag, monday, sunday)[1] if i[0] == "T"})
+assert sum(len(heads[h]) for h in day_heads) == len({(d, t) for i, d, t in W._rows(ag, monday, sunday)[1] if i[0] == "T"})   # once per day
 assert not closed                                                          # nothing reached: nothing closed
 
 
