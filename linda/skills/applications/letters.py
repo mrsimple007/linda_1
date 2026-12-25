@@ -304,18 +304,19 @@ def offer_email(agent, tg, what, letter=None, ref=None, force=False, letter_text
     Save as draft / Decline). Nothing is ever sent without the tap. -> True if the email card was offered."""
     from linda.channels.telegram.telegram import esc
     from linda.skills.applications import mailer
-    r = mailer.build(agent, what, letter, letter_text=letter_text)
+    r = mailer.build(agent, what, letter, letter_text=letter_text, want_package=True if force else None)
     pkg = r.get("package")
     sheet = _phd.sheet_line(agent.cfg, ref)
     if pkg:
         tg.send_file(str(pkg["path"]), caption=f"📦 Application package · {pkg['pages']} pages · "
                                                f"{_phd._short(r['title'], 60)}\n{sheet}")
     if not email or (not force and not (r["by_email"] and r["to"])):
-        print(f"[phd] no email application for {r['title'][:60]} (by_email={r['by_email']}, to={r['to'][:1]})")
-        if pkg:
+        print(f"[phd] no email application for {r['title'][:60]} (by_email={r['by_email']}, to={len(r['to'])} "
+              f"addresses): the letter only" + (", package built" if pkg else ""))
+        if pkg:                                           # by email, but Gmail is not set up: he sends it himself
             tg.send_buttons("📦 <b>Application package</b> · " + esc(_phd._short(r["title"], 80)) + "\n"
                             + esc(sheet) + "\n" + "\n".join(esc(x) for x in r["checklist"])
-                            + (f"\n🔗 Apply: {esc(r['link'])}" if r.get("link") else ""), [], here=True)
+                            + (f"\n📧 Send it to: {esc(r['to'][0])}" if r["to"] else ""), [], here=True)
         return False
     pid = mailer.save_pending(agent.store, r, ref)
     head = (f"📦 <b>Application package ready</b> · {esc(_phd._short(r['title'], 80))}\n"

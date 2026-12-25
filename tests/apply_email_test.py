@@ -166,6 +166,7 @@ phd._llm = lambda agent, system, user, temp=0.1: json.dumps({"attach": [], "miss
                                                              "subject": "x", "body": "Dear Sir/Madam,"})
 n = len(tg.cards)
 assert phd.offer_email(ag, tg, "norway 3") is False and len(tg.cards) == n
+assert M.build(ag, "norway 3", letter=next(letters.glob("*.docx")), letter_text="Dear committee, " * 40)["package"] is None     # a portal: no package
 phd.resolve = lambda cfg, what: ("LLM-operatør", "AKVA group", "Apply via the portal.", "", "https://x", None, "")
 assert phd.offer_email(ag, tg, "norway 3", force=True)
 assert [d.split(":")[1] for row in tg.cards[-1][1] for _, d in row] == ["s", "d"]            # no address: no Approve
@@ -183,6 +184,7 @@ phd.deadlines = lambda cfg, n=5, today=None, **kw: [
      "date": _dt.date(2027, 1, 10), "uni": "NTNU", "link": ""},
     {"title": "Data engineer at a bank", "tab": "Norway", "row": 4, "date": _dt.date(2027, 1, 10), "uni": "x", "link": ""}]
 phd.ref_label = lambda cfg, ref: f"row {ref[1]}"
+assert M.build(ag, "pasted ad text", letter=next(letters.glob("*.docx")), letter_text="Dear committee, " * 40)["package"]        # by email: the package
 assert phd.offer_email(ag, tg, "pasted ad text", letter=next(letters.glob("*.docx")))
 pid5 = [d for row in tg.cards[-1][1] for _, d in row][0].split(":")[2]
 marks.clear()

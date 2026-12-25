@@ -74,9 +74,11 @@ def _docx_text(path):
         return ""
 
 
-def build(agent, what, letter=None, letter_text=None):
+def build(agent, what, letter=None, letter_text=None, want_package=None):
     """-> dict with the email (EmailMessage), to, subject, body, files, attached, missing, by_email, title, link, and,
-    when the letter's text is known, package (one PDF: letter + documents in order) and checklist."""
+    when the letter's text is known and a package is wanted, package (one PDF: letter + documents in order) and
+    checklist. want_package None: only when the ad asks for applications by email and gives an address (a portal
+    like Jobbnorge already has his documents)."""
     from linda.skills import phd
     from linda.skills.applications import documents
     cfg = agent.cfg
@@ -97,7 +99,10 @@ def build(agent, what, letter=None, letter_text=None):
     subject = str(obj.get("subject") or f"Application: {title}" + (f", {employer}" if employer else "")
                   + (f" ({ref})" if ref else ""))[:180]
     missing = [str(x) for x in obj.get("missing") or []][:8]
-    text_ = letter_text or _docx_text(letter)
+    by_email = obj.get("by_email") is not False
+    if want_package is None:
+        want_package = bool(by_email and to)
+    text_ = (letter_text or _docx_text(letter)) if want_package else ""
     pkg = None
     if text_:                                              # one PDF in the order committees read it
         from linda.skills.applications import package
@@ -116,7 +121,7 @@ def build(agent, what, letter=None, letter_text=None):
     from linda.skills.applications import package as _pk
     return {"email": msg, "to": to, "subject": subject, "body": body, "files": files,
             "attached": [pathlib.Path(p).name.split("__", 1)[-1] for p in attach],
-            "missing": missing, "by_email": obj.get("by_email") is not False,
+            "missing": missing, "by_email": by_email,
             "title": title, "link": link, "package": pkg, "ad_text": text,
             "checklist": _pk.checklist(pkg, missing, wanted=kinds or ["cv"]) if pkg else []}
 
