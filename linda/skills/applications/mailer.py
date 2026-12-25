@@ -117,7 +117,7 @@ def build(agent, what, letter=None, letter_text=None):
     return {"email": msg, "to": to, "subject": subject, "body": body, "files": files,
             "attached": [pathlib.Path(p).name.split("__", 1)[-1] for p in attach],
             "missing": missing, "by_email": obj.get("by_email") is not False,
-            "title": title, "link": link, "package": pkg,
+            "title": title, "link": link, "package": pkg, "ad_text": text,
             "checklist": _pk.checklist(pkg, missing, wanted=kinds or ["cv"]) if pkg else []}
 
 
@@ -143,7 +143,8 @@ def save_pending(store, r, ref=None):
     pid = format(int(time.time() * 1000) % 0xFFFFFFFF, "x")
     store.set(f"email:pending:{pid}", json.dumps({
         "to": r["to"][0] if r["to"] else "", "subject": r["subject"], "body": r["body"], "files": r["files"],
-        "ref": list(ref) if ref else None, "title": r["title"], "at": time.time()}))
+        "ref": list(ref) if ref else None, "title": r["title"], "ad": (r.get("ad_text") or "")[:6000],
+        "at": time.time()}))
     return pid
 
 

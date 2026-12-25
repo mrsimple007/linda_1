@@ -169,4 +169,28 @@ assert phd.offer_email(ag, tg, "norway 3") is False and len(tg.cards) == n
 phd.resolve = lambda cfg, what: ("LLM-operatør", "AKVA group", "Apply via the portal.", "", "https://x", None, "")
 assert phd.offer_email(ag, tg, "norway 3", force=True)
 assert [d.split(":")[1] for row in tg.cards[-1][1] for _, d in row] == ["s", "d"]            # no address: no Approve
+# a sent application whose sheet row is not known: Linda asks which row (one tap marks it), never silence
+import datetime as _dt  # noqa: E402
+AD2 = ("FRESCI is seeking a Doctoral Candidate (PhD student) in a Marie Curie network. MSCA employment contract. "
+       "Apply by e-mail: info@fre-sci.com. " + "x " * 250)
+phd.resolve = lambda cfg, what: ("FRESCI is seeking a Doctoral Candidate", "", AD2, "", "https://www.fre-sci.com", None, "")
+phd._llm = lambda agent, system, user, temp=0.1: json.dumps({"attach": [], "missing": [], "by_email": True,
+                                                             "subject": "Application", "body": "Dear Sir/Madam,"})
+phd.deadlines = lambda cfg, n=5, today=None, **kw: [
+    {"title": "Doctoral Candidate (PhD Student) — MSCA Employment Contract", "tab": "Sheet1", "row": 233,
+     "date": _dt.date(2027, 3, 1), "uni": "Spain", "link": ""},
+    {"title": "PhD Candidate in Reliability Science for AI", "tab": "Sheet1", "row": 117,
+     "date": _dt.date(2027, 1, 10), "uni": "NTNU", "link": ""},
+    {"title": "Data engineer at a bank", "tab": "Norway", "row": 4, "date": _dt.date(2027, 1, 10), "uni": "x", "link": ""}]
+phd.ref_label = lambda cfg, ref: f"row {ref[1]}"
+assert phd.offer_email(ag, tg, "pasted ad text", letter=next(letters.glob("*.docx")))
+pid5 = [d for row in tg.cards[-1][1] for _, d in row][0].split(":")[2]
+marks.clear()
+assert phd.email_button(ag, tg, f"em:a:{pid5}", 1, 1) == "Sent" and not marks
+ask, rows = tg.cards[-1]
+assert "Which row" in ask and rows[0][0][1].startswith("ar:") and "233" in rows[0][0][0], (ask, rows)
+assert rows[-1][0][0] == "Not in the sheet" and len(rows) <= 4
+assert "Data engineer" not in " ".join(b[0] for r in rows for b in r)            # unrelated rows not offered
+assert phd.applied_button(ag, tg, rows[0][0][1], 1, 2) and marks == [("Sheet1", 233)] and "233" in tg.edits[-1]
+assert phd.applied_button(ag, tg, rows[0][0][1], 1, 2) == "Done before" and len(marks) == 1   # never twice
 print("all apply email tests passed")

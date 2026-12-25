@@ -366,6 +366,25 @@ def row_for_ad(cfg, text, rows=None):
     return None if tie else best
 
 
+def candidate_rows(cfg, text, title="", k=3, rows=None):
+    """The open positions this ad / title most likely is, best first: [(tab, row, title)] (title words found)."""
+    have = set(re.findall(r"\w+", f"{title} {text}".lower()))
+    try:
+        items = rows if rows is not None else deadlines(cfg, n=300)
+    except Exception as e:
+        print("[phd] candidate rows:", repr(e)[:120])
+        return []
+    scored = []
+    for x in items:
+        words = {w for w in re.findall(r"\w+", x["title"].lower()) if len(w) > 3}
+        if len(words) >= 2:
+            s = len(words & have) / len(words)
+            if s >= 0.4:
+                scored.append((s, x))
+    scored.sort(key=lambda t: -t[0])
+    return [(x["tab"], x["row"], x["title"]) for _, x in scored[:k]]
+
+
 def letter_row(cfg, what):
     """The (tab, row) a '/norway letter …' argument is about, or None (pasted ad text, or not in the sheet)."""
     w = what.strip()

@@ -3,6 +3,7 @@ sheets, and the application email with its Approve / Draft / Decline card. Moved
 re-exports every name here; the sheet, the sources and the commands stay there (used here as _phd.<name>, looked up
 at call time, so tests and callers that swap phd.<name> keep working). Import linda.skills.phd, not this module."""
 import datetime
+import json
 import pathlib
 import re
 
@@ -372,7 +373,45 @@ def email_button(agent, tg, data, chat_id, message_id):
     tg.edit_message(chat_id, message_id, head + f"✅ Sent to {esc(pkg['to'])} at {datetime.datetime.now():%H:%M} "
                                                 f"from your Gmail (it is in Sent).{marked}")
     print(f"[phd] application email sent to {pkg['to']} ({pkg['title'][:60]})")
+    if not pkg.get("ref"):                                # sent, but which sheet row? ask, never stay silent
+        _ask_row(agent, tg, pid, pkg)
     return "Sent"
+
+
+def _ask_row(agent, tg, pid, pkg):
+    """After sending an application whose row is not known: 'Which row was this?' with the likely rows."""
+    from linda.channels.telegram.telegram import esc
+    cands = _phd.candidate_rows(agent.cfg, pkg.get("ad", ""), pkg.get("title", ""))
+    agent.store.set(f"applied:ask:{pid}", json.dumps({"refs": [[t, r] for t, r, _ in cands], "title": pkg["title"]}))
+    rows = [[(f"{_phd.ref_label(agent.cfg, (t, r))} · {_phd._short(title, 40)}", f"ar:{pid}:{i}")]
+            for i, (t, r, title) in enumerate(cands)]
+    rows.append([("Not in the sheet", f"ar:{pid}:n")])
+    tg.send_buttons(f"📋 Sent: <b>{esc(_phd._short(pkg['title'], 70))}</b>\nWhich row of your sheet was this? "
+                    "I'll mark it applied." + ("" if cands else "\n(No open row looks like it. If it is there: "
+                                                             "/applied 233)"), rows, here=True)
+
+
+def applied_button(agent, tg, data, chat_id, message_id):
+    """ar:<pid>:<i> marks that row applied; ar:<pid>:n: not in the sheet."""
+    try:
+        _, pid, pick = data.split(":", 2)
+    except ValueError:
+        return ""
+    raw = agent.store.get(f"applied:ask:{pid}")
+    if not raw:
+        tg.edit_message(chat_id, message_id, "Already answered.")
+        return "Done before"
+    ask = json.loads(raw)
+    agent.store.set(f"applied:ask:{pid}", "")
+    if pick == "n" or not pick.isdigit() or int(pick) >= len(ask["refs"]):
+        tg.edit_message(chat_id, message_id, "OK: not in the sheet, nothing marked.")
+        return "Not in the sheet"
+    tab, row = ask["refs"][int(pick)]
+    status, _, old = _phd.Sheet(agent.cfg, tab).mark_applied(row)
+    from linda.channels.telegram.telegram import esc
+    tg.edit_message(chat_id, message_id, f"✅ {esc(_phd.ref_label(agent.cfg, (tab, row)).capitalize())} marked "
+                                         f"<b>{esc(status if status != 'already' else old)}</b>.")
+    return "Marked"
 
 
 def send_email_draft(agent, tg, what):

@@ -621,6 +621,9 @@ def on_telegram_button(agent, tg, data, chat_id, message_id):
     if data.startswith("rc:"):                              # a receipt: save / cancel
         from linda.business import receipts
         return receipts.button(agent, tg, data, chat_id, message_id)
+    if data.startswith("ar:"):                              # which sheet row was the sent application
+        from linda.skills import phd
+        return phd.applied_button(agent, tg, data, chat_id, message_id)
     if data.startswith("ja:"):                              # a job ad: letter / save / nothing
         return job_ad_button(agent, tg, data, chat_id, message_id)
     if data.startswith("fr:"):                              # a friend follow-up: done / tomorrow
