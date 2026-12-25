@@ -37,6 +37,7 @@ QUIZ = ("# Simple Quizzer: progress log\n\n## Ideas\n- [ ] Dark mode (20.12.2026
 (P / "simple-quizzer-bot.md").write_text(QUIZ)
 ag = Agent(cfg, Store(cfg["db_path"]), FakeSpeaker(), None, None, tg=None)
 from linda.skills import selfcheck as SC  # noqa: E402
+SC.LINK_AI = lambda agent, title, stem, log: True                          # the AI agrees unless a test says no
 TODAY = datetime.date.today()
 
 
@@ -259,4 +260,23 @@ assert ag.store.q("SELECT count(*) FROM tasks WHERE title='Reel 3'")[0][0] == 1 
 ag.store.x("INSERT INTO tasks(title, due, priority, project, status, created) VALUES "
            "('Apply: Hanns Seidel Stiftung scholarship (deadline)', NULL, 2, '', 'open', 1)")
 assert not [q for q in SC.questions(ag, time.time()) if q["kind"] == "link" and "Hanns" in q["text"]]
+# ---- 6. a link the words suggest but the AI says no to is never asked; no AI answer: not asked either
+ag.store.x("DELETE FROM tasks")
+ag.store.set("selfcheck:asked", "[]")
+add("Vojdenie - 40 mins")
+assert [q for q in SC.questions(ag, time.time()) if q["kind"] == "link"]
+SC.LINK_AI = lambda agent, title, stem, log: False
+assert not [q for q in SC.questions(ag, time.time()) if q["kind"] == "link"]
+
+
+def boom(*a):
+    raise RuntimeError("no model")
+
+
+SC.LINK_AI = boom
+assert not [q for q in SC.questions(ag, time.time()) if q["kind"] == "link"]
+SC.LINK_AI = lambda agent, title, stem, log: True
+# 'PhD' (3 letters) counts; a word another project's log also has decides nothing
+assert SC._fits(ag, "drivers-licence-preparation", "Vojdenie - 40 mins", {"other": set()})
+assert not SC._fits(ag, "drivers-licence-preparation", "Vojdenie - 40 mins", {"other": {"vojdenie"}})
 print("all selfcheck tests passed")

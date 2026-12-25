@@ -10,14 +10,18 @@ import re
 
 AI = None                              # tests set a fake: AI(agent, system, user) -> text
 SHORT_ANSWER = re.compile(r"^\s*(undo\b.*|yes|no|ok|okay|ha|xa|yo'?q|да|нет|ок|stop|cancel)\s*[.!]?\s*$", re.I)
-ROUTES = ("letter", "interview_prep", "applied", "deadlines", "file", "chat", "client", "ask")
+ROUTES = ("letter", "write", "interview_prep", "applied", "deadlines", "file", "chat", "client", "ask")
 SYSTEM = (
     "You route the owner's message to what Linda (his personal Telegram assistant) should do. Read the WHOLE "
     "message, the message of Linda's he is replying to, and his last turns; decide what he wants. Routes:\n"
-    "- letter: write a motivation / cover letter and the application package (one PDF + email) for a position. "
+    "- letter: write the full motivation / cover letter and the application package (one PDF + email) for a position. "
     "target = the sheet row ('233', 'norway 3', 'germany 5'), a job link, or 'pasted' when the ad is in this message. "
     "'prep', 'prepare', 'apply', 'package', 'letter', 'xat', 'tayyorla' about a position all mean this. When he "
     "replies to a numbered list (deadlines), item numbers map to the rows shown in that list.\n"
+    "- write: a SHORT text he asks for, not the whole letter: an 'about me', a summary, an answer to an application "
+    "form question, a short message to a recruiter or professor, a LinkedIn note. target = the row / job link it is "
+    "for (from his words or the message he replies to), or 'pasted' when the ad is in this message, or empty. "
+    "'give me a short ...', 'write a few lines about me for this', 'answer this question' mean write, NOT letter.\n"
     "- interview_prep: prepare for an INTERVIEW (only when he says interview / suhbat / собеседование). target = row.\n"
     "- applied: he says he already applied. target = row.\n"
     "- deadlines: he asks what deadlines / positions are next.\n"

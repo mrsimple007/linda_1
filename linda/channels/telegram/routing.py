@@ -152,6 +152,13 @@ def _handle_text(agent, tg, text):
 
 
 def _handle_text_locked(agent, tg, text):
+    from linda.channels.telegram import repeat
+    text, earlier = repeat.check(agent, text.strip())
+    if text is None:                                       # the same long message again: not done twice
+        print(f"[route] the same long message as at {earlier}: not done again")
+        tg.send(f"You sent this same message at {earlier}, so I didn't do it again. To redo it, send it with the "
+                "word again on its first line.")
+        return
     t = text.strip()
     quick = t.startswith("/") and t.split()[0].lower() in ("/start", "/help", "/tasks", "/notes", "/clients", "/birthdays")
     from linda.business import bot_stats
@@ -404,6 +411,17 @@ def ai_first(m):
         else:
             m.t = "/letter"                                # the position of the message he replied to
         return False                                       # the letter command: letter, package, email card
+    if route == "write":                                   # a short text: about me, a form answer, a short message
+        from linda.skills import phd as letters             # phd re-exports the letter functions
+        from linda.skills.applications import intent
+        if target and target != "pasted" and len(target) < 120:
+            what = target
+        elif intent.is_job_ad(m.t):
+            what = intent.ad_text(m.t)
+        else:
+            what = letters.target_from_reply(m.agent.cfg, m.reply) if m.reply else ""
+        letters.send_short(m.agent, m.tg, m.t, what or "")
+        return True
     if route == "applied" and not (target and re.search(r"\d", m.t)):
         return _ask(m, "Which position did you apply for? Write it like: applied 233 (or norway 3).")
     if route in ("interview_prep", "applied"):

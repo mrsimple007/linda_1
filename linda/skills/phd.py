@@ -866,7 +866,8 @@ def send_letter(tg, letter):
 
 STARTED = {"Motivation letter": "Writing your letter and building the package (about 2 minutes). I'll send the "
                                  "letter, the PDF and the email card here.",
-           "Interview prep": "Preparing your interview sheet (about a minute). I'll send it here."}
+           "Interview prep": "Preparing your interview sheet (about a minute). I'll send it here.",
+           "Short text": "Writing it (under a minute). I'll send it here."}
 
 
 def _background(tg, title, job):

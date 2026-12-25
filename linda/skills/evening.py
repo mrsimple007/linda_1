@@ -44,8 +44,11 @@ def send(agent, tg, today=None) -> bool:
         parts.append(esc(checkin))
     if not parts:
         agent.pending_review = 0
+        print("[evening] nothing to say tonight")
         return True
     mid = tg.send_buttons("🌙 " + "\n\n".join(parts), rows)
+    names = [n for n, x in (("practice", practice), ("friend", part), ("check-in", checkin)) if x]
+    print(f"[evening] one message ({', '.join(names)}): " + ("sent" if mid else "NOT sent"))
     if mid and part:
         friend.mark_sent(agent, today, part["pick"])
     return bool(mid)

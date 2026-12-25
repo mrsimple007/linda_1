@@ -437,6 +437,45 @@ def example(cfg, kind):
             + "\n---\n")
 
 
+SHORT_SYS = (
+    "Muslimbek asks for a short text for an application: an 'about me', a summary, an answer to an application form "
+    "question, a short message to a recruiter or professor, a LinkedIn note. His facts and writing rules:\n\n{ctx}\n\n"
+    "Write exactly the text he asks for, in his voice (first person), aimed at the position below when there is "
+    "one. Use ONLY facts from section 2; never invent a project, number or result. Length: what he asks; when he "
+    "does not say, 80 to 150 words. Plain text: no markdown symbols, no dashes as punctuation, no greeting or "
+    "sign-off unless it is a message, no notes or comments around it. Return only the text.")
+
+
+def write_short(agent, request, what=""):
+    """A short text he asks for ('give me a short about me for this position'). what: the row / link / pasted ad it
+    is for, or '' (his facts only). -> {"text", "title"}."""
+    cfg = agent.cfg
+    title, position, note = "", "", ""
+    if what:
+        try:
+            title, employer, text, ref, link, deadline, info = resolve(cfg, _ai_what(agent, what))
+            position = f"POSITION: {title}\nEMPLOYER: {employer or 'see the ad'}\n\nAD (excerpt):\n{text[:6000]}\n\n"
+        except _phd.InputProblem as e:                    # the ad cannot be read: his facts only, and he is told
+            print("[phd] short text without the ad:", str(e)[:120])
+            note = "I couldn't read the ad, so this is from your facts only."
+    raw, _ = _phd._strong(agent, SHORT_SYS.format(ctx=_phd.context(cfg, "2", "8")),
+                          f"{position}WHAT HE ASKS FOR:\n{request[:1500]}", temp=0.4, patience=90)
+    out = tidy(re.sub(r"[*#]+", "", raw or "")).strip()
+    if len(out.split()) < 15:
+        raise RuntimeError("the AI did not return the text (the free models may be busy)")
+    return {"text": out, "title": title, "note": note}
+
+
+def send_short(agent, tg, request, what=""):
+    """Background job: write it and send it as a plain message (easy to copy)."""
+    def job():
+        r = write_short(agent, request, what)
+        head = (f"✍️ For: {_phd._short(r['title'], 80)}\n\n" if r["title"] else "") + \
+               (f"({r['note']})\n\n" if r.get("note") else "")
+        tg.send(head + r["text"])
+    return _phd._background(tg, "Short text", job)
+
+
 def _ai_what(agent, what):
     """What /letter or /prep got: kept when the patterns read it (a row, a link, a pasted ad), else the AI's row."""
     w = what.strip()

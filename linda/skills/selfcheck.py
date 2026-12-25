@@ -1,4 +1,5 @@
-"""Linda's nightly save self-check: is what she saved right? No AI: every rule is certain or it asks.
+"""Linda's nightly save self-check: is what she saved right? Every fix is certain or it asks; a "link this task to
+that project?" question is asked only when the words fit AND one short AI yes/no agrees (no AI: not asked).
 
 Fixed (one ↩️ Undo for all): open tasks saved twice; a task without a project whose title names exactly one; the same
 idea twice in a project (a ticked copy wins); the same '### ' entry twice in a project file.
@@ -13,6 +14,7 @@ import pathlib
 import re
 import time
 
+LINK_AI = None                     # tests set a fake: LINK_AI(agent, title, stem, log) -> True / False
 MAX_Q = 8                          # questions in one night's card; the rest wait for the next nights
 PLAN_MIN_S, PLAN_MAX_S, INBOX_S = 12 * 3600, 48 * 3600, 86400
 
@@ -187,18 +189,61 @@ def _esc(s):
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _fits(agent, stem, title):
-    """The task fits the project's OWN log: its dated progress lines and ideas, not plans or files pasted into the
-    project (a long content plan matches almost anything). Half of the title's words, at least one."""
-    from linda.tools.tasks import _GENERIC, _existing_project, _norm
+def _own_words(agent, stem):
+    """The words of the project's OWN log: its dated progress lines and ideas, not plans or files pasted into the
+    project (a long content plan matches almost anything)."""
+    from linda.tools.tasks import _existing_project, _norm
     p, _ = _existing_project(agent, stem)
     if p is None:
-        return False
+        return None
     own = " ".join(l for l in p.read_text(encoding="utf-8", errors="ignore").splitlines()
                    if re.match(r"- (\d{4}-\d\d-\d\d ·|\[[ x]\] )", l))
-    words = {w for w in _norm(title).split() if len(w) > 3 and w not in _GENERIC and not w.isdigit()}
-    hits = words & set(_norm(own).split())
+    return set(_norm(own).split())
+
+
+def _fits(agent, stem, title, others=None):
+    """The task fits the project's own log: half of the title's words (at least one), short ones like 'PhD'
+    included, and only words no other project's log has count ('positions' in Linda's log never pulls 'PhD - apply
+    2 positions' there; 'exam' in two logs decides nothing). others: {stem: words} of the other projects."""
+    from linda.tools.tasks import _GENERIC, _norm
+    own = _own_words(agent, stem)
+    if own is None:
+        return False
+    if others is None:
+        d = _projects_dir(agent)
+        others = {p.stem: _own_words(agent, p.stem) or set() for p in d.glob("*.md")
+                  if p.stem != stem and p.stem.lower() not in ("readme", "general")} if d.is_dir() else {}
+    shared = set().union(*[w for s, w in others.items() if s != stem]) if others else set()
+    words = {w for w in _norm(title).split() if len(w) > 2 and w not in _GENERIC and not w.isdigit()}
+    hits = (words & own) - shared
     return bool(words) and len(hits) >= max(1, (len(words) + 1) // 2)
+
+
+LINK_SYS = ("Is this to-do task part of this project of the owner's? The project log shows what the project is. A "
+            "task that only uses or mentions a topic the project's work also mentions is NOT part of it (applying "
+            "for PhD positions is not work on a bot that helps with PhD applications). "
+            'Return ONLY JSON {"part": true} or {"part": false}.')
+
+
+def _ai_agrees(agent, title, stem):
+    """One AI yes/no on a link the words suggest. Unsure, no answer or an error: False (not asked)."""
+    d = _projects_dir(agent) / f"{stem}.md"
+    try:
+        log = "\n".join(d.read_text(encoding="utf-8", errors="ignore").splitlines()[:25])[:2500]
+    except OSError:
+        return False
+    try:
+        if LINK_AI is not None:
+            return bool(LINK_AI(agent, title, stem, log))
+        from linda.business.finance import json_obj
+        from linda.channels.telegram.common import llm_text
+        raw = llm_text(agent, LINK_SYS, f"PROJECT: {stem}\nPROJECT LOG:\n{log}\n\nTASK: {title}", temp=0,
+                       task="router", timeout=20, json=True,
+                       accept=lambda t: isinstance((json_obj(t) or {}).get("part"), bool))
+        return (json_obj(raw or "") or {}).get("part") is True
+    except Exception as e:
+        print("[selfcheck] link check:", repr(e)[:100])
+        return False
 
 
 def questions(agent, now) -> list:
@@ -207,9 +252,10 @@ def questions(agent, now) -> list:
     d = _projects_dir(agent)
     stems = [p.stem for p in sorted(d.glob("*.md"))
              if p.stem.lower() not in ("readme", "general")] if d.is_dir() else []
+    words = {s: _own_words(agent, s) or set() for s in stems}
     for tid, title in agent.store.q("SELECT id, title FROM tasks WHERE status='open' AND (project='' OR project IS NULL)"):
-        fits = [s for s in stems if _fits(agent, s, title)]
-        if len(fits) == 1:
+        fits = [s for s in stems if _fits(agent, s, title, words)]
+        if len(fits) == 1 and _ai_agrees(agent, title, fits[0]):
             out.append({"key": f"link:{tid}:{fits[0]}", "kind": "link", "task": tid, "project": fits[0],
                         "text": f"Link the task “{title}” to {fits[0]}?", "yes": "Link"})
     for (k,) in agent.store.q("SELECT k FROM kv WHERE k LIKE 'pf:%' AND k NOT LIKE 'pf:seen:%' AND k != 'pf:await'"):
@@ -265,6 +311,7 @@ def run(agent, tg, now=None, queue=False) -> bool:
             from linda.skills import outbox
             mid = outbox.deliver(agent, tg, text, rows, card_key="selfcheck:card:")
             if mid is None and outbox.quiet(datetime.datetime.now()):
+                print(f"[selfcheck] card ({len(r['fixed'])} fixed, {len(qs)} questions) kept for the morning")
                 agent.store.set("selfcheck:asked", json.dumps(sorted(_asked(agent) | {q["key"] for q in qs})))
                 return True
         else:
@@ -277,6 +324,7 @@ def run(agent, tg, now=None, queue=False) -> bool:
             agent.store.set(f"selfcheck:q:{qid}", "")
         return False
     agent.store.set("selfcheck:asked", json.dumps(sorted(_asked(agent) | {q["key"] for q in qs})))
+    print(f"[selfcheck] card ({len(r['fixed'])} fixed, {len(qs)} questions) sent")
     agent.store.set(f"selfcheck:card:{mid}", json.dumps({"text": text, "rows": rows}, ensure_ascii=False))
     return True
 

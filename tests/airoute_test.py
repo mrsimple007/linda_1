@@ -65,7 +65,7 @@ m = msg("Lets prep for 1 MSCA 233", DEADLINES)
 assert R.ai_first(m) is False and m.t == "/letter 233", m.t                         # handed on to the command
 system, user = seen[-1]
 assert "row 233" in user and "Lets prep for 1 MSCA 233" in user                      # it saw the card he replied to
-for route in ("letter", "interview_prep", "applied", "deadlines", "file", "chat", "client", "ask"):
+for route in ("letter", "write", "interview_prep", "applied", "deadlines", "file", "chat", "client", "ask"):
     assert route in system, route
 # ---- 2. a pasted ad with a wish: the ad goes to the letter
 AD = ("> M. A, [24 Dec 2026 at 18:19:47]:\n🖼 /letter phd\n\nOffer Description\nFRESCI is seeking a Doctoral Candidate.\n"
@@ -92,6 +92,19 @@ assert R.ai_first(msg("what's the weather in Tashkent?")) is False and not seen 
 A.AI = ai({"route": "ask", "say": "Do you want the letter for row 233, or interview prep?"})
 m = msg("233 pls")
 assert R.ai_first(m) is True and "row 233" in m.tg.out[-1]
+# ---- 3b. "give me a short about me for this position" as a reply to the letter: a short text, never a new letter
+from linda.skills import phd as L  # noqa: E402
+shorts = []
+L.send_short = lambda agent, tg, request, what="": shorts.append((request, what)) or True
+LINK = "https://arbeidsplassen.nav.no/stillinger/stilling/e8583513-203b-4790-acff-fe89cdfbe120"
+A.AI = ai({"route": "write", "target": LINK})
+m = msg("Give me short about me message for this position", "📎 ✍️ Cover letter · 348 words")
+assert R.ai_first(m) is True and shorts[-1] == ("Give me short about me message for this position", LINK), shorts
+assert "write" in seen[-1][0] and "NOT letter" in seen[-1][0]
+A.AI = ai({"route": "write", "target": ""})                                        # no target: the replied message's
+L.target_from_reply = lambda cfg, text, rows=None: "norway 3"
+m = msg("Answer: why do you want this job? 100 words", "✍️ Cover letter\nLLM-operatør (Norway row 3)")
+assert R.ai_first(m) is True and shorts[-1][1] == "norway 3", shorts
 # ---- 4. exact rules never reach the AI
 seen.clear()
 A.AI = ai({"route": "file"})
