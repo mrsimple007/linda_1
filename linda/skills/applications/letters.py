@@ -478,37 +478,6 @@ def send_short(agent, tg, request, what=""):
     return _phd._background(tg, "Short text", job)
 
 
-GAPS_SYS = (
-    "Compare a job / PhD ad with the applicant's facts. List ONLY the ad's HARD requirements (must, required, "
-    "essential, mandatory: a language, a degree field, years of experience, a licence, a specific skill named as "
-    "required) that his facts clearly do NOT show. Ignore what is desirable, preferred, an advantage or a plus, and "
-    "anything his facts show or come close to (a related degree counts). At most 3, each under 12 words. When "
-    'nothing hard is missing, an empty list. Return ONLY JSON {"gaps": ["..."]}.')
-GAPS_AI = None                         # tests set a fake: GAPS_AI(agent, system, user) -> text
-
-
-def requirement_gaps(agent, what):
-    """The ad's hard requirements his facts do not show ([] when none, or the ad / the AI cannot be read: then the
-    letter is just written, as before)."""
-    from linda.business.finance import json_obj
-    try:
-        title, employer, text, ref, link, deadline, info = resolve(agent.cfg, _ai_what(agent, what))
-        user = f"FACTS:\n{_phd.context(agent.cfg, '2')[:6000]}\n\nAD ({title}):\n{text[:7000]}"
-        if GAPS_AI is not None:
-            raw = GAPS_AI(agent, GAPS_SYS, user)
-        else:
-            from linda.channels.telegram.common import llm_text
-            raw = llm_text(agent, GAPS_SYS, user, temp=0, task="scoring", timeout=30, json=True,
-                           accept=lambda t: isinstance((json_obj(t) or {}).get("gaps"), list))
-        gaps = (json_obj(raw or "") or {}).get("gaps") or []
-        return [str(g).strip()[:120] for g in gaps if str(g).strip()][:3]
-    except _phd.InputProblem:
-        raise                                         # about what he typed: he is told, as before
-    except Exception as e:
-        print("[phd] requirement check skipped:", repr(e)[:120])
-        return []
-
-
 def _ai_what(agent, what):
     """What /letter or /prep got: kept when the patterns read it (a row, a link, a pasted ad), else the AI's row."""
     w = what.strip()

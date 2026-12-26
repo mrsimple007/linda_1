@@ -816,26 +816,21 @@ def _open_rows(rows, tab, today, out):
         if not d or d < today:
             continue
         fit = re.search(r"\bfit\s*(\d)", r[6], re.I)
-        warn = r[6].split("⚠️", 1)[1].strip() if "⚠️" in r[6] else ""
         out.append({"row": i, "tab": tab, "date": d, "title": r[0].strip(), "uni": r[1].strip() or r[2].strip(),
-                    "fit": fit[1] if fit else "", "link": r[4].strip(), "warn": warn})
+                    "fit": fit[1] if fit else "", "link": r[4].strip()})
 
 
 def deadline_lines(items, today=None):
+    """Name | university | fit | deadline | link: his format (26 Dec), nothing else and never a warning (the risks
+    stay in the sheet)."""
     from linda.channels.telegram.telegram import esc
     today = today or datetime.date.today()
     lines = []
     for k, x in enumerate(items, 1):
-        parts = [f"{x['date'].day} {x['date']:%b} ({when(x['date'], today)})", esc(x["uni"]),
-                 esc(x["title"][:90])]
-        if x["fit"]:
-            parts.append(f"Fit {x['fit']}")
-        if x["link"]:
-            parts.append(f'<a href="{esc(x["link"])}">link</a>')
-        line = f"{k}. " + " | ".join(parts) + f" <i>({x.get('label') or 'row ' + str(x['row'])})</i>"
-        if x["warn"]:
-            line += f"\n     ⚠️ {esc(x['warn'][:160])}"
-        lines.append(line)
+        lines.append(f"{k}. " + " | ".join([
+            esc(x["title"][:90]), esc(x["uni"]), f"Fit {x['fit'] or '–'}",
+            f"{x['date'].day} {x['date']:%b} ({when(x['date'], today)})",
+            f'<a href="{esc(x["link"])}">link</a>' if x["link"] else "no link"]))
     return lines
 
 
@@ -980,18 +975,14 @@ def _when_line(d):
     return f"{d.day} {d:%b} ({when(d)})" if d else "no deadline stated"
 
 
-def start_letter(agent, tg, what, check=True):
-    """The letter job: first the ad's hard requirements against his facts (a gap: he decides, nothing written yet),
-    then the letter (.docx), the package (one PDF) and the email card, each saying which sheet row it is."""
+def start_letter(agent, tg, what):
+    """The letter job: the letter (.docx), the package (one PDF) and the email card, each saying which sheet row it is.
+    Always written, whatever the ad requires: he applies no matter what (26 Dec), so nothing is asked first."""
     print("[phd] writing a letter for", what[:80])
 
     def job():
         row = letter_row(agent.cfg, _ai_what(agent, what))
         label = sheet_line(agent.cfg, row)
-        if check:
-            gaps = requirement_gaps(agent, what)
-            if gaps:
-                return ask_gaps(agent, tg, what, gaps, label)
         r = write_letter(agent, what)
         r["sheet"] = label
         remember_letter(getattr(agent, "store", None), row)
@@ -1010,20 +1001,8 @@ def sheet_line(cfg, row):
     return f"📋 Sheet: {ref_label(cfg, row)}" if row else "📋 Not in the sheet yet"
 
 
-def ask_gaps(agent, tg, what, gaps, label):
-    """The ad requires what his facts do not show: Write anyway / Skip (the letter waits for the tap)."""
-    import hashlib
-    from linda.channels.telegram.telegram import esc
-    lid = hashlib.sha1(f"{what}{time.time()}".encode()).hexdigest()[:10]
-    agent.store.set(f"letter:wait:{lid}", what)
-    print(f"[phd] letter waits: the ad requires {gaps}")
-    tg.send_buttons("⚠️ <b>Before I write it</b> · " + esc(label.replace("📋 ", "")) + "\nThe ad requires what your "
-                    "facts don't show:\n" + "\n".join(f"• {esc(g)}" for g in gaps) + "\n\nWrite the letter anyway?",
-                    [[("✍️ Write anyway", f"lw:y:{lid}"), ("⏭ Skip", f"lw:n:{lid}")]], here=True)
-
-
 def letter_button(agent, tg, data, chat_id, message_id):
-    """lw:y:<id> writes the letter (no second check); lw:n:<id> skips it."""
+    """The buttons of the old 'Before I write it' cards still in the chat: lw:y:<id> writes the letter, lw:n:<id> skips."""
     try:
         _, pick, lid = data.split(":", 2)
     except ValueError:
@@ -1037,7 +1016,7 @@ def letter_button(agent, tg, data, chat_id, message_id):
         tg.edit_message(chat_id, message_id, "⏭ Skipped: no letter for this one.")
         return "Skipped"
     tg.edit_message(chat_id, message_id, "✍️ Writing it anyway…")
-    start_letter(agent, tg, what, check=False)
+    start_letter(agent, tg, what)
     return "Writing"
 
 

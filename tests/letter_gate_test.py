@@ -1,7 +1,6 @@
-"""Before a letter (linda/skills/phd.py start_letter): the ad's hard requirements his facts do not show are asked
-about first (Write anyway / Skip, nothing written yet); every letter, package and email card says its sheet row.
+"""Letters (linda/skills/phd.py start_letter) are always written, whatever the ad requires, with no question first;
+every letter, package and email card says its sheet row.
 Offline, fake AI and sheet. Run: python tests/letter_gate_test.py"""
-import json
 import pathlib
 import sys
 import time
@@ -69,31 +68,20 @@ def run(fn):
     time.sleep(0.05)
 
 
-# ---- 1. a hard requirement he lacks: asked first, nothing written; the card names the sheet row
-L.GAPS_AI = lambda agent, system, user: json.dumps({"gaps": ["Norwegian (required)"]})
+# ---- 1. an ad that requires what he lacks (Norwegian): written at once, nothing asked, the caption says the sheet row
 tg = TG()
 run(lambda: phd.start_letter(ag, tg, "row 115"))
-assert not written and tg.cards, (written, tg.cards)
-html, rows = tg.cards[-1]
-assert "Norwegian (required)" in html and "row 115" in html and rows[0][0][1].startswith("lw:y:"), html
-# ---- 2. Write anyway: written, with no second check; the caption says the sheet row
-L.GAPS_AI = lambda agent, system, user: (_ for _ in ()).throw(AssertionError("checked twice"))
-run(lambda: phd.letter_button(ag, tg, rows[0][0][1], 1, 5))
-assert written == ["row 115"] and offered == [("Sheet1", 115)], (written, offered)
+assert written == ["row 115"] and not tg.cards and offered == [("Sheet1", 115)], (written, tg.cards, offered)
 assert "📋 Sheet: row 115" in tg.files[-1], tg.files[-1]
-assert phd.letter_button(ag, tg, rows[0][0][1], 1, 5) == "Done before"            # one tap only
-# ---- 3. Skip: nothing written
-L.GAPS_AI = lambda agent, system, user: json.dumps({"gaps": ["5 years of industry experience"]})
-run(lambda: phd.start_letter(ag, tg, "row 115"))
-skip = tg.cards[-1][1][0][1][1]
-assert phd.letter_button(ag, tg, skip, 1, 6) == "Skipped" and len(written) == 1
-# ---- 4. nothing missing (or no AI answer): written at once; a pasted ad not in the sheet says so
-L.GAPS_AI = lambda agent, system, user: json.dumps({"gaps": []})
+# ---- 2. a pasted ad not in the sheet says so
 run(lambda: phd.start_letter(ag, tg, "pasted ad text " * 40))
 assert len(written) == 2 and "📋 Not in the sheet yet" in tg.files[-1]
-L.GAPS_AI = lambda agent, system, user: (_ for _ in ()).throw(RuntimeError("no model"))
-run(lambda: phd.start_letter(ag, tg, "row 115"))
-assert len(written) == 3
+# ---- 3. an old 'Before I write it' card still in the chat: its buttons work, once
+ag.store.set("letter:wait:a1", "row 115")
+run(lambda: phd.letter_button(ag, tg, "lw:y:a1", 1, 5))
+assert len(written) == 3 and phd.letter_button(ag, tg, "lw:y:a1", 1, 5) == "Done before"
+ag.store.set("letter:wait:a2", "row 115")
+assert phd.letter_button(ag, tg, "lw:n:a2", 1, 6) == "Skipped" and len(written) == 3
 # ---- 5. the sheet line itself
 assert phd.sheet_line({}, ("Sheet1", 115)) == "📋 Sheet: row 115"
 assert phd.sheet_line({}, ("Norway", 3)) == "📋 Sheet: Norway row 3"
