@@ -621,6 +621,67 @@ class ClientsService:
             con.close()
         return self._sheet(lambda: self._sheet_write_fields(cid, [field]))
 
+    def _row_range(self, row):
+        last = col_letter(max(list(self.cols.values()) + list(self.step_cols.values())))
+        return f"'{self.tab}'!A{row}:{last}{row}"
+
+    def remove(self, cid):
+        """Delete a client from linda.db and clear their sheet row; everything is kept in the log for 'undo client'.
+        Unlike the other writes, a sheet error stops it: a row left in the sheet would be imported again at the
+        next start. -> the client's name."""
+        row = cells = None
+        if self.api:
+            try:
+                name = self.card(cid)["name"]
+                row = self._find_row(name)
+                cells = (self.api.get(self.sid, self._row_range(row)) or [[]])[0] if row else None
+            except Exception as e:
+                raise FinanceError(f"Not removed, the clients sheet can't be reached: {str(e)[:150]}") from e
+        con = self._con()
+        try:
+            c = dict(con.execute("select * from clients where id=?", (cid,)).fetchone())
+            accs, steps = ([dict(r) for r in con.execute(f"select * from {t} where client_id=?", (cid,))]
+                           for t in ("client_accounts", "client_steps"))
+            for t in ("client_steps", "client_accounts"):
+                con.execute(f"delete from {t} where client_id=?", (cid,))
+            con.execute("delete from clients where id=?", (cid,))
+            self._log(con, "remove", cid, {"client": c, "accounts": accs, "steps": steps, "row": row, "cells": cells})
+            if row:
+                try:
+                    self.api.clear(self.sid, [self._row_range(row)])
+                except Exception as e:                     # not committed: the database keeps the client too
+                    raise FinanceError(f"Not removed, the clients sheet can't be changed: {str(e)[:150]}") from e
+            con.commit()
+        finally:
+            con.close()
+        return c["name"]
+
+    def _undo_remove(self, log_id, data):
+        """The removed client back with the same id, and the sheet row as it was."""
+        con = self._con()
+        try:
+            for table, rows in (("clients", [data["client"]]), ("client_accounts", data["accounts"]),
+                                ("client_steps", data["steps"])):
+                for r in rows:
+                    if table == "client_accounts":
+                        r = {k: v for k, v in r.items() if k != "id"}
+                    con.execute(f"insert into {table} ({', '.join(r)}) values ({', '.join('?' * len(r))})",
+                                list(r.values()))
+            con.execute("delete from client_log where id=?", (log_id,))
+            con.commit()
+        finally:
+            con.close()
+        def write():
+            self._layout()
+            row, cells = data.get("row"), data.get("cells")
+            now = self.api.get(self.sid, self._row_range(row)) if row and cells else [["?"]]
+            if any(str(v).strip() not in ("", "False", "FALSE") for r in now for v in r):
+                return self._sheet_write_client(data["client"]["id"])      # no old row, or it is used by now
+            self.api.update(self.sid, [{"range": self._row_range(row), "values": [cells]}])
+            return row
+        note = self._sheet(write) if self.api else None
+        return f"{data['client']['name']} is back in the clients base{_note(note)}"
+
     def undo_last(self):
         con = self._con()
         try:
@@ -628,6 +689,8 @@ class ClientsService:
             if not r:
                 raise FinanceError("Nothing to undo in the clients base.")
             cid, data = r["client_id"], json.loads(r["data"] or "{}")
+            if r["action"] == "remove":
+                return self._undo_remove(r["id"], data)
             c = con.execute("select name from clients where id=?", (cid,)).fetchone()
             name = c["name"] if c else "?"
             if r["action"] == "add":
@@ -844,6 +907,21 @@ def client_update(agent, a, text):
               "The card was sent; reply with one short line.")
 
 
+def client_remove(agent, a, text):
+    """Delete one client. Only when the message itself says remove / delete: never on the model's own idea."""
+    if not REMOVE.search(text):
+        return agent.say("error: the message does not ask to remove a client. Nothing was removed.")
+    svc = service(agent)
+    c, err = svc.find(str(a.get("name") or ""))
+    if err:
+        return agent.say(f"error: {err}")
+    try:
+        name = svc.remove(c["id"])
+    except FinanceError as e:
+        return agent.say(f"error: {e}")
+    agent.say(f"Removed {name} from the clients. Wrong? Say 'undo client'.")
+
+
 def client_info(agent, a, text):
     svc = service(agent)
     c, err = svc.find(str(a.get("name") or ""))
@@ -1045,6 +1123,73 @@ def _mark_steps(agent, tg, t):
     return True
 
 
+_RM = (r"(?:remove|delete|o['‘’ʻ]?chir\w*|olib\s+tashla\w*|удали\w*|убери\w*)")
+REMOVE = re.compile(rf"(?<!\w){_RM}(?!\w)", re.I)
+_RM_REST = r"(?:please|pls|this|it|that|these|them|all|one|client|clients|from|the|list|buni|shuni|ularni|klient\w*|mijoz\w*|" \
+           r"это\w*|его|её|их|клиент\w*|из|списка|пожалуйста)"
+REMOVE_ONLY = re.compile(rf"\W*(?:{_RM_REST}\W+)*{_RM}(?:\W+{_RM_REST})*\W*", re.I)      # 'remove this', nothing else
+LISTED = re.compile(r"^\s*(?:[•*-]\s*)?(?P<name>\S.*?)\s+·\s+\d+/\d+(?P<rest>.*)$")       # '• Name · 0/11' of /clients
+LISTED_NEXT = re.compile(r"^\s*next:\s*(?P<rest>.*)$", re.I)
+REMOVE_NAMED = re.compile(rf"^\s*{_RM}\s+(?:the\s+)?client\s+(?P<a>[^\n?]+?)\s*[.!]?\s*$|"
+                          rf"^\s*{_RM}\s+(?P<b>[^\n?]+?)\s+from\s+(?:the\s+|my\s+)?clients?(?:\s+list)?\s*[.!]?\s*$", re.I)
+
+
+def _remove_clients(agent, tg, t):
+    """Lines copied from /clients with 'remove this' written on or under them, or 'remove client X': the client is
+    deleted. (Steps are the same for every client, so 'remove' never means the step after 'next:'.)"""
+    if not REMOVE.search(t):
+        return False
+    svc = service(agent)
+    con = svc._con()
+    try:
+        ids = {_norm(r["name"]): r["id"] for r in con.execute("select id, name from clients")}
+    finally:
+        con.close()
+    named = REMOVE_NAMED.match(t)
+    picked, listed, loose = [], [], []
+    if named:
+        cid = ids.get(_norm(named.group("a") or named.group("b")))
+        picked = [cid] if cid else []
+    else:
+        steps = sorted([f"{n}. {s}" for n, s in svc.steps.items()] + ["all done"], key=len, reverse=True)
+        for line in filter(str.strip, t.splitlines()):
+            m, nxt = LISTED.match(line), LISTED_NEXT.match(line)
+            if m:
+                cid = ids.get(_norm(m.group("name")))
+                if cid is None:
+                    return False                          # not a client's line (a project, a song...)
+                listed.append(cid)
+                note = m.group("rest")
+            elif nxt and listed:
+                note = nxt.group("rest").strip()
+                note = next((note[len(s):] for s in steps if note.lower().startswith(s.lower())), note)
+            else:
+                loose.append(line)
+                continue
+            if note.strip():
+                if not REMOVE_ONLY.fullmatch(note):
+                    return False                          # something else is asked too: the AI reads it
+                picked.append(listed[-1])
+        if loose:                                         # 'remove this' on its own line: about every line copied
+            if not listed or picked or not REMOVE_ONLY.fullmatch(" ".join(loose)):
+                return False
+            picked = listed
+    if not picked:
+        return False
+    gone, err = [], ""
+    for cid in dict.fromkeys(picked):
+        try:
+            gone.append(svc.remove(cid))
+        except FinanceError as e:
+            err = str(e)
+            break
+    print(f"[route] clients removed -> {len(gone)}")
+    intro = f"Removed from the clients: {', '.join(gone)}. Wrong? Say 'undo client'" \
+            + (" (once for each)." if len(gone) > 1 else ".") if gone else ""
+    tg.send_styled("Clients", icon="🗑", intro=" ".join(x for x in (intro, err) if x))
+    return True
+
+
 def _answer_question(agent, tg, t):
     """'Jasurning telefoni?', 'Timur info', 'email of Aziz': the full card, with the asked field on top."""
     svc = service(agent)
@@ -1086,9 +1231,13 @@ def telegram_text(agent, tg, text):
         print("[route] client details -> client_add")
         _run(agent, tg, client_add, {"details": details}, details)
         return True
-    if len(t) < 300:
+    if len(t) < 300 or LISTED.match(t.splitlines()[0]):
         agent.in_telegram = True
         try:
+            if _remove_clients(agent, tg, t):
+                return True
+            if len(t) >= 300:
+                return False
             return (_unmark_steps(agent, tg, t) or _finish_client(agent, tg, t) or _mark_steps(agent, tg, t)
                     or _answer_question(agent, tg, t))
         finally:

@@ -24,7 +24,8 @@ MIN_CHARS = 20                                   # 2+ lines and at least this lo
 _MONEY_LINE = re.compile(r"^\s*[•*]?\s*[+\-\u2212\u2013\u2014]?\s*\d")   # "-83000 taxi", "83000 taxi"
 UNDO_TTL = 48 * 3600
 TOOLS = ("task_add", "task_done", "log_progress", "save_note", "journal_add", "save_reference", "remember",
-         "add_birthday", "song_add", "song_status", "practice_log", "client_add", "client_update")
+         "add_birthday", "song_add", "song_status", "practice_log", "client_add", "client_update",
+         "client_remove")
 TABLES = ("tasks", "task_times", "notes", "birthdays", "practice_logs", "songs", "song_meta")
 TEXT_EXT = {".md", ".yaml", ".yml", ".txt"}
 UNDO_CMD = re.compile(r"^\s*(?:undo|bekor qil\w*|qaytar\w*|отмени\w*)\s+"
@@ -32,7 +33,7 @@ UNDO_CMD = re.compile(r"^\s*(?:undo|bekor qil\w*|qaytar\w*|отмени\w*)\s+"
                       re.I)
 ICONS = {"task_add": "➕", "task_done": "☑️", "log_progress": "🛠", "save_note": "📌", "journal_add": "📓",
          "save_reference": "📚", "remember": "📝", "add_birthday": "🎂", "song_add": "🎵", "practice_log": "🎹",
-         "client_add": "🧑‍🎓", "client_update": "🧑‍🎓", "finance_entry": "💰", "song_status": "🎹",
+         "client_add": "🧑‍🎓", "client_update": "🧑‍🎓", "client_remove": "🗑", "finance_entry": "💰", "song_status": "🎹",
          "project_ideas": "🚀", "project_add": "🚀"}
 
 PLAN_SYSTEM = (

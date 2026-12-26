@@ -239,6 +239,7 @@ SPECIAL = {
     "smart_home": lambda ag, a, t: __import__("linda.skills.smart_home", fromlist=["tool"]).tool(ag, a, t),
     "client_add": lambda ag, a, t: _clients().client_add(ag, a, t),
     "client_update": lambda ag, a, t: _clients().client_update(ag, a, t),
+    "client_remove": lambda ag, a, t: _clients().client_remove(ag, a, t),
     "client_info": lambda ag, a, t: _clients().client_info(ag, a, t),
     "client_list": lambda ag, a, t: _clients().client_list(ag, a, t),
     "client_undo": lambda ag, a, t: _clients().client_undo(ag, a, t),

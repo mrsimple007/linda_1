@@ -178,12 +178,15 @@ TABLE = [
   "field": (S, "phone, email, dob, address, certificate, course, city, visa_applied, visa_answer, payment, comment or account. "
            "A visa that was received or approved goes in visa_answer, not visa_applied"),
   "value": (S, "the new value; for account: 'Service: login / password'")}, ["name"], {}),
+("client_remove", "Delete an agency client from the clients list, only when the user asks to remove / delete that client "
+ "('remove this' under a line copied from the clients list means the client on that line, not the step after 'next:').",
+ {"name": (S, "the client's name as in the list")}, ["name"], {}),
 ("client_info", "Show one agency client's details, accounts and progress. Use for any question about a specific client.",
  {"name": (S, "the client's name")}, ["name"], {}),
 ("client_list", "List the agency's clients with their progress; with step, only clients where that step is not done "
  "yet ('who has no TLS account yet') or, with done=true, where it is done.",
  {"step": (S, "step number, optional"), "done": (B, "false (default) = step NOT done yet")}, [], {}),
-("client_undo", "Undo the last change to the clients base (a new client or a changed step/field).", {}, [], {}),
+("client_undo", "Undo the last change to the clients base (a new, changed or removed client).", {}, [], {}),
 
 ("finance_report", "Any question about the user's money (revenue, income, expenses, spending, balance, purchases, "
  "transactions). Handled by code behind a PIN: never answer it yourself and never state finance numbers.",
@@ -196,7 +199,7 @@ TABLE = [
 SEQUENTIAL = {"add_birthday", "delete_birthday", "calendar_add", "calendar_undo", "remember", "song_add", "song_status", "practice_log",
               "practice_delete", "log_driving", "task_add", "task_done", "journal_add", "timer", "chess", "quiz", "mac",
               "volume", "music", "save_note", "complete_goal", "remove_note", "log_progress"}
-SEQUENTIAL.update({"client_add", "client_update", "client_undo"})
+SEQUENTIAL.update({"client_add", "client_update", "client_remove", "client_undo"})
 SEQUENTIAL.update({"process_download", "clipboard", "telegram_send", "birthday_greeting", "save_reference", "read_reference"})
 LANG_WORDS = {"english": "en", "russian": "ru", "uzbek": "uz"}
 SPEC = {t[0]: t for t in TABLE}

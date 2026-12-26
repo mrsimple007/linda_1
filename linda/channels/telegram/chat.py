@@ -86,7 +86,7 @@ _providers.TOOL_RULES.update({
         "save_reference topic 'Scholarships' (or 'Opportunities'); if the user wants to apply, ALSO task_add "
         "'Apply: <programme> (deadline <date time>)' with due = the deadline. Show a saved note with read_reference.",
     "client_add": "The user's AGENCY CLIENTS (people going to Germany): client_add for a new client or pasted details "
-        "(partial is fine: save, never ask for more), client_update for steps/fields of an existing one, client_info / "
+        "(partial is fine: save, never ask for more), client_update for steps/fields of an existing one, client_remove to delete one, client_info / "
         "client_list for questions. Never task_add, save_note or remember client data.",
     "bot_stats": "Questions about the user's OWN BOTS (Simple Quizzer, Simple Slides: users, new/active users, quizzes, "
         "presentations, files, payments, any period) -> bot_stats with the question in full; never state bot numbers yourself.",

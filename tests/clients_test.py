@@ -59,4 +59,63 @@ assert clients.telegram_text(Agent(), TG(), "Khalimjon client, 8 step undone")
 assert steps_done() == [6, 7], steps_done()
 assert not any("(None)" in x for x in sent), sent
 
+# 'remove this' on a line copied from /clients (26 Dec) deletes that client, it does not untick the step; undo brings all back
+class Sheet:
+    """Rows of a tiny sheet: name, info, step 1, step 3."""
+    def __init__(self): self.rows, self.fail = {1: ["Klient ismi", "Info", "1", "3"], 2: ["", "", "Konsultatsiya", "Proton mail"]}, False
+    def get(self, sid, rng, **k):
+        a, _, b = rng.split("!")[1].partition(":")
+        col, first = ord(a[0]) - 65, int(a[1:])
+        last = int("".join(ch for ch in b if ch.isdigit()) or max(self.rows))
+        return [self.rows.get(i, [])[col:col + 1] if b == a[0] else list(self.rows.get(i, [])) for i in range(first, last + 1)]
+    def update(self, sid, data):
+        for d in data:
+            cell = d["range"].split("!")[1].split(":")[0]
+            row = self.rows[int(cell[1:])] = self.rows.get(int(cell[1:])) or [""] * 4
+            for i, v in enumerate(d["values"][0]): row[ord(cell[0]) - 65 + i] = v
+    def clear(self, sid, ranges):
+        if self.fail: raise RuntimeError("offline")
+        self.rows[int(ranges[0].split("!")[1].split(":")[0][1:])] = []
+def dump():
+    con = svc._con()
+    try:
+        return [[tuple(r) for r in con.execute(q)] for q in (
+            "select * from clients order by id", "select * from client_steps order by client_id, step_no",
+            "select client_id, service, login, password from client_accounts order by client_id, service")]
+    finally:
+        con.close()
+def names(): return [r["name"] for r in svc.listing()]
+def say(t):             # undo through the service: the Telegram wrapper needs a full agent (speaker)
+    return svc.undo_last() if t == "undo client" else clients.telegram_text(Agent(), TG(), t)
+svc = ClientsService(pathlib.Path(tempfile.mkdtemp()) / "r.db")
+svc.api = Sheet()
+clients._SVC["svc"] = svc
+svc.add({"name": "Offer Description"})
+svc.add({"name": "Testova Dilnoza", "accounts": [{"service": "TLS", "login": "d", "password": "pw"}], "steps_done": [1]})
+svc.api.rows[4][1] = "typed by hand"
+before, sheet = dump(), {k: list(v) for k, v in svc.api.rows.items()}
+OFFER = "• Offer Description · 0/2\n   next: 1. Konsultatsiya"
+DIL = "• Testova Dilnoza · 1/2\n   next: 3. Proton mail"
+assert say(OFFER + " - remove this") and names() == ["Testova Dilnoza"] and svc.api.rows[3] == []
+assert svc.import_sheet() == 0                            # not imported again from the sheet
+assert say("undo client") and dump() == before and svc.api.rows == sheet, (dump(), svc.api.rows)
+assert say(DIL + "\nremove this") and names() == ["Offer Description"]
+assert say("undo client") and dump() == before and svc.api.rows == sheet
+assert say(OFFER + " - remove this\n" + DIL) and names() == ["Testova Dilnoza"]      # only the marked line
+assert say("undo client") and say(OFFER + "\n" + DIL + "\nremove these") and names() == []
+assert say("undo client") and say("undo client") and dump() == before
+assert say("remove client Offer Description") and say("undo client")
+assert say("remove Offer Description from clients") and say("undo client") and dump() == before
+for t in (OFFER + " - remove this\n" + DIL + " - call tomorrow", "• Linda · 0/2\n   next: 1. Konsultatsiya - remove this",
+          "remove Dilnoza's phone", "remove this"):       # something else, or not a client: nothing is deleted here
+    say(t)
+    assert dump() == before, t
+svc.api.fail = True                                       # the sheet can't be changed: nothing is removed
+assert say(OFFER + " - remove this") and dump() == before and "Not removed" in sent[-1], sent[-1]
+svc.api.fail = False
+clients.client_remove(Agent(), {"name": "Offer Description"}, "Offer Description konsultatsiya")
+assert dump() == before and sent[-1].startswith("error")  # the model may not remove on its own idea
+clients.client_remove(Agent(), {"name": "Offer Description"}, "please delete Offer Description")
+assert names() == ["Testova Dilnoza"], sent[-1]
+
 print("all clients tests passed")

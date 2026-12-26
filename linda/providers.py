@@ -8,7 +8,7 @@ CORE = {"task_add", "task_done", "timer", "plan", "stats", "practice_log", "song
         "delete_birthday", "save_note", "complete_goal", "remove_note", "journal_add", "log_progress",
         "time", "battery", "volume", "music", "mac", "open_app", "chess", "quiz", "remember",
         "calendar_agenda", "calendar_add", "log_driving", "telegram_send", "save_reference", "read_reference", "finance_report", "query_data",
-        "client_add", "client_update", "client_info", "client_list", "client_undo", "bot_stats", "smart_home",
+        "client_add", "client_update", "client_remove", "client_info", "client_list", "client_undo", "bot_stats", "smart_home",
         "weekly_progress",
         "song_status", "song_suggest", "chess_coach"}
 _T = {"string": "string", "integer": "integer", "boolean": "boolean"}
@@ -16,7 +16,7 @@ _T = {"string": "string", "integer": "integer", "boolean": "boolean"}
 # sent with EVERY message; everything else only when the message is about it (keeps each call far below the
 # providers' tokens-per-minute limits: all tools at once were ~4 000 tokens)
 BASE = {"recall", "task_add", "task_done", "save_note", "remember", "journal_add", "log_progress"}
-CLIENT_TOOLS = {"client_add", "client_update", "client_info", "client_list", "client_undo"}
+CLIENT_TOOLS = {"client_add", "client_update", "client_remove", "client_info", "client_list", "client_undo"}
 TOOL_RULES = {}                  # tool -> extra instruction, added to the prompt only when that tool is sent
 EXTRA = [
     (r"birthday|tug'?il|день рожд|\bborn\b|turns \d", {"add_birthday", "delete_birthday"}),
