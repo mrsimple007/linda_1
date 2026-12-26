@@ -821,8 +821,8 @@ def _open_rows(rows, tab, today, out):
 
 
 def deadline_lines(items, today=None):
-    """Name | university | fit | deadline | link: his format (26 Dec), nothing else and never a warning (the risks
-    stay in the sheet)."""
+    """Name | university | fit | deadline | link | sheet row: his format (26 Dec), nothing else and never a warning
+    (the risks stay in the sheet)."""
     from linda.channels.telegram.telegram import esc
     today = today or datetime.date.today()
     lines = []
@@ -830,7 +830,8 @@ def deadline_lines(items, today=None):
         lines.append(f"{k}. " + " | ".join([
             esc(x["title"][:90]), esc(x["uni"]), f"Fit {x['fit'] or '–'}",
             f"{x['date'].day} {x['date']:%b} ({when(x['date'], today)})",
-            f'<a href="{esc(x["link"])}">link</a>' if x["link"] else "no link"]))
+            f'<a href="{esc(x["link"])}">link</a>' if x["link"] else "no link",
+            esc(x.get("label") or f"row {x['row']}")]))
     return lines
 
 

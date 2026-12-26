@@ -48,8 +48,8 @@ c = got[3]
 assert c["fit"] == "3" and c["uni"] == "UiB" and c["row"] == 6
 assert got[2]["uni"] == "Spain"                                               # no university: the country
 lines = phd.deadline_lines(got, today)
-assert lines[0] == '1. Today | NMBU | Fit – | 22 Dec (today) | <a href="l6">link</a>', lines[0]
-assert lines[3] == '4. C | UiB | Fit 3 | 3 Jan (in 12 days) | <a href="l4">link</a>', lines[3]      # no warning, no row
+assert lines[0] == '1. Today | NMBU | Fit – | 22 Dec (today) | <a href="l6">link</a> | row 8', lines[0]
+assert lines[3] == '4. C | UiB | Fit 3 | 3 Jan (in 12 days) | <a href="l4">link</a> | row 6', lines[3]      # no warning
 
 # ---- duplicates: ids from links anywhere in the row, titles too
 ids, titles = phd.known_ids([row("PhD in X", "NTNU", "Norway", "", "https://www.jobbnorge.no/en/available-jobs/job/311698/phd-x"),
@@ -284,6 +284,7 @@ assert ("nav", "0b1c2d3e-0000-4000-8000-123456789abc") in ids
 got = phd.deadlines({}, n=3, today=today, rows=[row("Name"), row("A", "NTNU", "Norway", "24.12.2026", "l")],
                     rows2=[row("Name"), row("B", "SINTEF", "Norway", "23.12.2026", "l2")])
 assert [(x["title"], x["label"]) for x in got] == [("B", "Norway row 2"), ("A", "row 2")], got
+assert phd.deadline_lines(got, today)[0].endswith("| Norway row 2")
 
 # append to Sheet2: a header first when empty, only empty rows written, read back
 api = FakeAPI([[""] * 9 for _ in range(6)])
