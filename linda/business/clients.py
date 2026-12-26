@@ -15,6 +15,7 @@ import re
 import sqlite3
 import time
 
+from linda.business import client_docs, client_forms, projects
 from linda.business.finance import FinanceError, SheetsAPI
 
 SCHEMA = """
@@ -1112,6 +1113,7 @@ def _mark_steps(agent, tg, t):
     if len(hits) != 1:
         return False                      # no client or several: the AI asks
     try:
+        client_forms.confirm(svc, hits[0]["id"], steps)     # first, so 'undo client' takes back the tick
         res = svc.set_steps(hits[0]["id"], steps, True)
     except FinanceError as e:
         tg.send_styled("Clients", icon="👥", intro=str(e))
@@ -1225,6 +1227,19 @@ def telegram_text(agent, tg, text):
     if UNDO_CLIENT.match(t):
         _run(agent, tg, client_undo, {}, t, reply=True)
         return True
+    if projects.telegram_leads(tg, t):
+        return True
+    if client_docs.command(t):             # '<client> cv' with the client's story below: before 'pasted details'
+        agent.in_telegram = True
+        try:
+            from linda.channels.telegram.routing import _typing
+            with _typing(tg):
+                if client_docs.telegram_text(agent, service(agent), tg, t):
+                    return True
+        finally:
+            agent.in_telegram = False
+    if client_forms.saved_by_hand(t) and client_forms.save_mail(service(agent), tg, t):
+        return True
     m = NEW_CLIENT.match(t)
     if (m and len(t) > m.end() + 3 and ("\n" in t or EMAIL.search(t) or PHONE.search(t))) or looks_like_client(t):
         details = t[m.end():] if m else t
@@ -1239,7 +1254,7 @@ def telegram_text(agent, tg, text):
             if len(t) >= 300:
                 return False
             return (_unmark_steps(agent, tg, t) or _finish_client(agent, tg, t) or _mark_steps(agent, tg, t)
-                    or _answer_question(agent, tg, t))
+                    or client_forms.telegram_text(service(agent), tg, t) or _answer_question(agent, tg, t))
         finally:
             agent.in_telegram = False
     return False

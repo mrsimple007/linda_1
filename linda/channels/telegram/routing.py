@@ -722,6 +722,11 @@ def on_telegram_file(agent, tg, name, file_id, caption=""):
         from linda.skills import chess_coach
         with _typing(tg):
             return chess_coach.telegram_file(agent, tg, name, tg.download(file_id))
+    from linda.business import client_docs, clients
+    if client_docs.command(caption or ""):               # '<client> tarjima' on a scan: a German draft
+        with _typing(tg, STATUS["file"]):
+            if client_docs.telegram_file(agent, clients.service(agent), tg, name, file_id, caption):
+                return True
     from linda.skills import project_files
     if project_files.wants(tg, name, caption):            # Projects topic, or "...project..." in the caption
         with _typing(tg, STATUS["file"]):
